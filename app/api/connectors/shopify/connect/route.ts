@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canonicalOrigin } from '@/lib/security/origin';
 import { Database } from '@/lib/db';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { authorizeConnectorCall, presentedConnectorKey } from '@/lib/connectors/wordpress-auth';
@@ -68,7 +69,7 @@ export async function POST(req: NextRequest) {
         assistantId: assistant.id,
         assistantName: (updated || assistant).name,
         allowedDomains: Array.from(domains),
-        hostUrl: req.nextUrl.origin,
+        hostUrl: canonicalOrigin(req),
       },
       { status: 200, headers: CORS },
     );

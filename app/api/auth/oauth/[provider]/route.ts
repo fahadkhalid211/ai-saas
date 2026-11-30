@@ -10,7 +10,7 @@ import {
 } from '@/lib/security/oauth';
 import { getClientIp } from '@/lib/security/rate-limit';
 import { enforceDistributedRateLimit } from '@/lib/security/rate-limit-redis';
-import { canonicalOrigin } from '@/lib/security/origin';
+import { canonicalOrigin, isInternalHostname, requestOrigin } from '@/lib/security/origin';
 import { logged } from '@/lib/logging/route';
 import { ACCOUNT_DISABLED_ERROR, ACCOUNT_DISABLED_MESSAGE } from '@/lib/security/account-status';
 import { getAuthContext } from '@/lib/security/auth';
@@ -71,7 +71,8 @@ async function GETHandler(req: Request, { params }: { params: Promise<{ provider
   // 1. Start. The state cookie must be set on the same host Google will send the browser back to, so if
   // this request came in on another host (for example www.), hop to the canonical one first.
   if (!code) {
-    if (url.origin !== origin) return NextResponse.redirect(`${origin}/api/auth/oauth/google${url.search}`);
+    const here = requestOrigin(req);
+    if (!isInternalHostname(new URL(here).hostname) && here !== origin) return NextResponse.redirect(`${origin}/api/auth/oauth/google${url.search}`);
     if (!isGoogleOAuthConfigured()) return loginRedirect(origin, 'Google sign-in is not available right now.', false, isMobileQuery);
     const newAttempt = createOAuthAttempt(isMobileQuery ? 'mobile' : undefined, actionQuery || undefined);
     const authUrl = getGoogleAuthUrl(origin, newAttempt);

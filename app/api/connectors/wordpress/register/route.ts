@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canonicalOrigin } from '@/lib/security/origin';
 import { Database } from '@/lib/db';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { authorizeConnectorCall, presentedConnectorKey } from '@/lib/connectors/wordpress-auth';
@@ -185,7 +186,7 @@ export async function POST(req: NextRequest) {
     });
     if (updated) assistant = updated;
 
-    const hostUrl = req.nextUrl.origin;
+    const hostUrl = canonicalOrigin(req);
 
     return NextResponse.json(
       {

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canonicalOrigin } from '@/lib/security/origin';
 import { Database } from '@/lib/db';
 import { getClientIp } from '@/lib/security/rate-limit';
 
@@ -26,7 +27,7 @@ export async function GET(
     }
 
     const isProd = process.env.NODE_ENV === 'production';
-    const redirectUrl = new URL('/', req.url);
+    const redirectUrl = new URL('/', canonicalOrigin(req));
 
     // Pass ref param so client-side localStorage also retains attribution
     redirectUrl.searchParams.set('ref', cleanCode);
@@ -40,6 +41,6 @@ export async function GET(
     return res;
   } catch (error) {
     console.error('[Referral Redirect Error]:', error);
-    return NextResponse.redirect(new URL('/', req.url));
+    return NextResponse.redirect(new URL('/', canonicalOrigin(req)));
   }
 }

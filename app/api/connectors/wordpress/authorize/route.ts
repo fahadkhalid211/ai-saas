@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { canonicalOrigin } from '@/lib/security/origin';
 import crypto from 'crypto';
 import { Database } from '@/lib/db';
 import { withRoleAuth, getAuthContext, requireWorkspaceAssistant } from '@/lib/security/auth';
@@ -90,8 +91,8 @@ const POSTHandler = withRoleAuth(['owner', 'admin'], async (req: Request) => {
     const accountEmail = member?.email || 'admin@crescelo.com';
 
     // Construct secure redirect URL with connection parameters
-    const nextUrl = new URL(req.url);
-    const hostUrl = nextUrl.origin;
+
+    const hostUrl = canonicalOrigin(req);
 
     const callbackUrl = new URL(returnUrl);
     callbackUrl.searchParams.set('crescelo_action', 'callback');
