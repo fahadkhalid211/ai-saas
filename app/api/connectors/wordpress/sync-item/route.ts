@@ -6,6 +6,7 @@ import { clearRetrievalCache } from '@/lib/rag/cache';
 import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { authorizeConnectorCall, presentedConnectorKey } from '@/lib/connectors/wordpress-auth';
 import { wordpressKnowledgeBlock } from '@/lib/connectors/wordpress-quota';
+import { formatWordPressItem, normalizeBatchType } from '@/lib/connectors/wordpress-format';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,7 +27,16 @@ export async function POST(req: NextRequest) {
     if (rateLimit.errorResponse) return rateLimit.errorResponse;
 
     const body = await req.json().catch(() => ({}));
-    const { assistantId, action = 'update', batchType = 'products', item } = body;
+    const { assistantId, action = 'update', item } = body;
+    // Any WordPress post type slug (custom post types included), 'products' or 'documents'.
+    const batchType = normalizeBatchType(body.batchType ?? 'products');
+
+    if (!batchType) {
+      return NextResponse.json(
+        { success: false, error: 'batchType must be a WordPress post type slug, "products" or "documents".' },
+        { status: 400, headers: { 'Access-Control-Allow-Origin': '*' } }
+      );
+    }
 
     if (!assistantId || !item || !item.id) {
       return NextResponse.json(
@@ -84,77 +94,7 @@ export async function POST(req: NextRequest) {
     }
 
     const itemTitle = `${itemIdentifier} ${item.title || 'Untitled'}`;
-    let cleanMarkdown = '';
-
-    if (batchType === 'products') {
-      const parts: string[] = [];
-      parts.push(`# Product: ${item.title || 'Untitled Product'}`);
-      parts.push(`- **Product ID**: ${item.id}`);
-      if (item.sku) parts.push(`- **SKU**: ${item.sku}`);
-      if (item.price) parts.push(`- **Price**: ${item.price}`);
-      if (item.regularPrice) parts.push(`- **Regular Price**: ${item.regularPrice}`);
-      if (item.salePrice) parts.push(`- **Sale Price**: ${item.salePrice}`);
-      if (item.stockStatus) parts.push(`- **Stock Status**: ${item.stockStatus}`);
-      if (item.categories) {
-        const catStr = Array.isArray(item.categories) ? item.categories.join(', ') : item.categories;
-        parts.push(`- **Categories**: ${catStr}`);
-      }
-      if (item.url) parts.push(`- **Product URL**: ${item.url}`);
-      if (item.imageUrl) parts.push(`- **Image URL**: ${item.imageUrl}`);
-      if (item.shortDescription) parts.push(`\n### Overview\n${item.shortDescription}`);
-      if (item.description) parts.push(`\n### Details\n${item.description}`);
-      cleanMarkdown = parts.join('\n');
-    } else {
-      const parts: string[] = [];
-      parts.push(`# ${item.title || 'Untitled Document'}`);
-      if (item.url) parts.push(`- **URL**: ${item.url}`);
-      parts.push(`- **Content Type**: ${item.postType || batchType}`);
-      if (item.author) parts.push(`- **Author**: ${item.author}`);
-      if (item.dateModified) parts.push(`- **Last Updated**: ${item.dateModified}`);
-
-      const categories = Array.isArray(item.categories)
-        ? item.categories.join(', ')
-        : item.categories || '';
-      if (categories) parts.push(`- **Categories**: ${categories}`);
-
-      const tags = Array.isArray(item.tags) ? item.tags.join(', ') : item.tags || '';
-      if (tags) parts.push(`- **Tags**: ${tags}`);
-
-      if (item.taxonomies && typeof item.taxonomies === 'object') {
-        for (const [taxName, terms] of Object.entries(item.taxonomies)) {
-          if (Array.isArray(terms) && terms.length > 0) {
-            parts.push(`- **${taxName}**: ${terms.join(', ')}`);
-          } else if (typeof terms === 'string' && terms) {
-            parts.push(`- **${taxName}**: ${terms}`);
-          }
-        }
-      }
-
-      if (item.meta && typeof item.meta === 'object' && Object.keys(item.meta).length > 0) {
-        const metaLines: string[] = [];
-        for (const [key, val] of Object.entries(item.meta)) {
-          if (val !== undefined && val !== null && val !== '') {
-            const valStr = Array.isArray(val) ? val.join(', ') : typeof val === 'object' ? JSON.stringify(val) : String(val);
-            metaLines.push(`  - **${key}**: ${valStr}`);
-          }
-        }
-        if (metaLines.length > 0) {
-          parts.push(`- **Metadata & Custom Fields**:\n${metaLines.join('\n')}`);
-        }
-      }
-
-      if (item.imageUrl) parts.push(`- **Featured Image**: ${item.imageUrl}`);
-
-      if (item.excerpt) {
-        parts.push(`\n### Summary\n${item.excerpt.trim()}`);
-      }
-
-      if (item.content) {
-        parts.push(`\n### Content\n${item.content.trim()}`);
-      }
-
-      cleanMarkdown = parts.join('\n');
-    }
+    const cleanMarkdown = formatWordPressItem(item, batchType);
 
     if (!cleanMarkdown.trim()) {
       return NextResponse.json({ success: true, message: 'Item empty' });

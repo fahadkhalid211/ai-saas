@@ -1,123 +1,130 @@
 === Crescelo – AI Chatbot, Website Scraper & Customer Support Assistant ===
 Contributors: crescelo, fahadkhalid
-Tags: ai-chatbot, customer-support, woocommerce-chatbot, website-scraper, knowledge-base
+Tags: ai chatbot, chatbot, customer support, woocommerce, knowledge base
 Requires at least: 5.8
-Tested up to: 6.7
+Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.2.1 
+Stable tag: 2.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Connect your WordPress and WooCommerce site to an intelligent AI chatbot trained on your pages, posts, products, and documents with 1-click scraping.
+Add the Crescelo AI chatbot to your site and train it on your pages, posts, products, custom post types and documents.
 
 == Description ==
 
-Crescelo transforms your WordPress and WooCommerce website into an autonomous 24/7 sales, customer support, and knowledge powerhouse.
+Crescelo adds an AI chat assistant to your WordPress or WooCommerce site and trains it on your own content, so it can answer visitor questions, recommend products and help with orders around the clock.
 
-Instead of manual copying and pasting, Crescelo features an automated **deep website scraper** and an interactive **5-step onboarding wizard** that lets you choose exactly which content to index (Pages, Posts, WooCommerce Products, FAQs, and Custom Post Types). The scraper extracts content and rich taxonomies, indexing them into vector search in seconds.
+A setup wizard scans your site, shows every content type it found, and lets you pick what the chatbot should learn from. Content is sent to your Crescelo assistant in small batches, and kept up to date automatically when you publish, edit or delete.
 
-### Key Capabilities
+**This plugin is a connector for the Crescelo service.** It needs a Crescelo account (https://crescelo.com). See "External services" below for exactly what is sent and when.
 
-* **Dynamic Post Type Selection**: Choose which post types to index into your AI Knowledge Base with simple toggles for Pages, Posts, WooCommerce Products, FAQs, and registered Custom Post Types (CPTs).
-* **One-Click Website Scraper**: Scrapes and indexes your site in non-blocking batches with a live progress bar and terminal console in your WordPress dashboard.
-* **Rich Metadata & Taxonomy Extraction**: Captures categories, tags, custom taxonomies, author names, publication dates, and public custom fields (ACF, specifications, summaries).
-* **Automated 5-Step Setup Wizard**: Answer two quick questions about your website type and primary goal, scan your database, review discovered post types, and index content in minutes.
-* **WooCommerce Deep Intelligence**: Understands products, categories, tags, attributes, live pricing, stock availability, and variations.
-* **Conversational Sales Concierge**: Recommends products matching shopper requests, explains differences, handles questions, and presents interactive product cards in chat.
-* **In-Chat Add to Cart**: Stages recommended products directly into the customer's cart via native WooCommerce AJAX, refreshing the store cart badge automatically.
-* **Deterministic Stock & Price Verification**: Eliminates hallucinations by verifying live inventory and sale prices directly from your WordPress database via secure REST API before responding.
-* **Real-Time Automatic Synchronization**: Listens to WordPress lifecycle hooks (`save_post`, `woocommerce_update_product`, `before_delete_post`) across all allowed post types to keep your AI knowledge base fresh in real time without manual re-crawling.
-* **Media Library Ingestion**: Indexes PDF, DOCX, CSV, and TXT files uploaded to your Media Library.
-* **Dual Scraping Modes**: Supports clean database extraction (stripping Gutenberg blocks and shortcodes) or rendered HTML scraping (capturing Elementor, Divi, Beaver Builder, and page builder layouts).
-* **Zero Host Overhead**: Vector chunking, embedding, storage, and LLM inference run on Crescelo Cloud, keeping your WordPress site fast on shared hosting.
+= Features =
 
-== Third-Party Service Disclosure ==
+* **Detects all your content types**: pages, posts, WooCommerce products, and custom post types from your theme or from plugins such as ACF, CPT UI, JetEngine, Pods, The Events Calendar or LearnDash. Custom types that are not public (for example FAQ or testimonial types) are listed too, marked "Not public", and are never selected unless you tick them.
+* **Taxonomies included**: categories, tags, product categories and tags, brands, and any custom taxonomy, including taxonomies shared by several post types. Choose which taxonomies to include; new ones are included automatically.
+* **One-click scraper**: syncs selected content in batches with a progress bar and log, and retries temporary errors.
+* **Real-time sync**: publishing, updating, unpublishing, password-protecting or deleting an item updates the knowledge base. Scheduled posts and imports are synced too.
+* **WooCommerce aware**: prices, sale prices, stock, SKUs, attributes and variations are included for products.
+* **Live stock and order checks**: the assistant can check live stock, look up an order (order number plus billing email), and, if you allow it, cancel an unfulfilled order on the customer's request. Cancelled orders are marked in your order list.
+* **Two extraction modes**: clean database content, or the rendered page (for Elementor, Divi and other page builders).
+* **Private content stays private**: drafts, private posts, password-protected posts, orders, coupons, form entries and other internal records are never sent.
 
-This plugin connects to and relies on the external Crescelo Cloud Service (https://crescelo.com) to provide AI chatbot capabilities, semantic search, vector embedding, and real-time knowledge base synchronization.
+== External services ==
 
-* **Service Provider**: Crescelo (https://crescelo.com)
-* **Terms of Service**: https://crescelo.com/terms
-* **Privacy Policy**: https://crescelo.com/privacy
+This plugin connects to the Crescelo service, operated by Crescelo (https://crescelo.com), which hosts the AI assistant, stores the knowledge base built from your content, and serves the chat widget. Without it the plugin does nothing.
 
-**What data is sent to Crescelo?**
-When you connect your site, run the website scraper, or when real-time auto-sync is triggered, the plugin transmits:
-1. Public content (post titles, body text, excerpts, taxonomies, and public meta fields) from post types you explicitly select.
-2. Public URLs and featured image URLs of selected items.
-3. Your site URL, site name, and administrator contact email for authentication and connection handshake.
+* Terms of Service: https://crescelo.com/terms
+* Privacy Policy: https://crescelo.com/privacy
 
-**When is data sent?**
-* During initial 1-click connection or manual API key verification.
-* When an administrator clicks "Scan" or "Scrape Website" in the setup wizard or dashboard.
-* When an authorized post, page, or product is published, edited, or trashed (if real-time auto-sync is enabled).
-* When a visitor asks the chatbot about product availability, the assistant verifies live pricing and stock via the secure local REST endpoint (`/wp-json/crescelo/v1/stock-check`).
+**What is sent, and when**
+
+* **When you connect** (one-click connect or connector key): your site URL and site name, and, for the setup wizard's registration step, the site administrator email address and the website type, goal and features you chose. One-click connect opens a page on crescelo.com in your browser, where you sign in.
+* **When you run the scraper, and when real-time sync is on and you publish, update, unpublish or delete content** of a type you selected: for each item, its ID, title, URL, content, excerpt, author display name, publish and modified dates, featured image URL, the terms of the taxonomies you selected, and (if "Include Custom Fields & Meta" is on) its public custom field values. For products: also SKU, prices, stock status and quantity, attributes, and descriptions. For Media Library documents: title and file URL. Only published content that is not password protected is sent.
+* **When a visitor uses the chat widget**: the widget script is loaded from crescelo.com on your site's pages, and the visitor's messages are sent to Crescelo to generate answers.
+* **When the assistant checks stock or an order**: Crescelo calls your site's REST API (`/wp-json/crescelo/v1/stock-check`, `/order-lookup`, `/order-cancel`), authenticated with your site secret. Order lookups return the order status, items, totals and tracking details only when the order number and billing email both match.
+
+Your connection key is stored in your WordPress database and sent only to the Crescelo server you connected to. No analytics or tracking data is collected by the plugin.
 
 == Installation ==
 
-1. Upload the `crescelo` folder to the `/wp-content/plugins/` directory, or install via the WordPress Plugins screen using `crescelo.zip`.
-2. Activate the plugin through the **Plugins** screen in WordPress.
-3. Click on the **Crescelo AI** menu in your WordPress admin sidebar.
-4. Follow the interactive 5-step onboarding wizard:
-   - Step 1: Select your website type and primary goal, then connect via 1-Click login or API Key.
-   - Step 2: Let the database scanner discover your registered post types, products, and documents.
-   - Step 3: Choose which post types to allow for scraping and enable desired commerce features.
-   - Step 4: Watch the live progress bar as your content is indexed in safe batches.
-   - Step 5: Test the chatbot preview and activate the floating widget on your live site!
+1. Install the plugin from the Plugins screen, or upload the `crescelo` folder to `/wp-content/plugins/`.
+2. Activate it.
+3. Open **Crescelo AI** in the admin menu and follow the setup wizard:
+   1. Choose your website type and goal, and connect with **Log In & Connect** (or paste a connector key from your Crescelo dashboard).
+   2. The scanner lists your content types, taxonomies, products and documents.
+   3. Pick the content types to include.
+   4. Watch the content sync.
+   5. Preview the chatbot and turn on the widget.
 
 == Frequently Asked Questions ==
 
-= Can I choose which post types get scraped into the knowledge base? =
-Yes. On the Crescelo dashboard and in Step 3 of the setup wizard, administrators can enable or disable scraping for any registered post type (Pages, Posts, WooCommerce Products, Portfolio, FAQs, Docs, or custom post types).
+= Do I need a Crescelo account? =
 
-= Will scraping my website slow down my server or trigger PHP timeouts? =
-No. Content is extracted locally in lightweight, paginated batches (configurable between 10 and 50 items per batch) and dispatched to the external Crescelo backend, where vectorization takes place. Your WordPress server remains fast and responsive.
+Yes. The chatbot, the knowledge base and the AI run on the Crescelo service. The plugin connects your site to it.
 
-= Does it update the knowledge base when I publish or edit a post? =
-Yes. When "Real-Time Auto-Sync" is enabled, saving, updating, or deleting any post belonging to an allowed post type immediately updates your Crescelo knowledge base in the background.
+= A custom post type or taxonomy is missing. Why? =
 
-= Does this support WooCommerce variable products? =
-Yes. The scanner extracts variations, attributes, and stock status so the chatbot can recommend the exact variant a shopper is looking for.
+The plugin lists every public post type, and every non-public post type that has an admin screen, except WordPress internals (revisions, menus, templates, reusable blocks) and types that hold orders, coupons, form entries or payments. Taxonomies attached to any listed type are shown. If a type is still missing, check that it is registered on the `init` hook. Developers can adjust the lists with the `crescelo_detected_post_types`, `crescelo_excluded_post_types` and `crescelo_excluded_taxonomy_types` filters.
 
-= Can I use this for non-WooCommerce sites? =
-Yes. The setup wizard and scraper support blogs, corporate sites, documentation portals, portfolio sites, booking platforms, and lead generation websites.
+= Will scraping slow down my site? =
+
+No. Content is sent in small batches (10 to 50 items, configurable) and processed on the Crescelo servers. Real-time sync requests are sent in the background and do not delay saving.
+
+= What happens if Crescelo is unreachable? =
+
+Your site keeps working. The scraper shows the error and retries temporary failures; real-time sync skips that update, and the item is refreshed on its next save or the next scrape.
+
+= Can I connect with just an Assistant ID? =
+
+Yes, for showing the chat widget only. Syncing content and the stock and order features need a connector key or one-click connect.
+
+= What is removed when I delete the plugin? =
+
+All plugin settings, the connection key and temporary data. Order notes and the "cancelled by chatbot" flags on WooCommerce orders are kept as part of your order history. Content already synced to Crescelo is managed from your Crescelo dashboard.
 
 == Screenshots ==
 
-1. Interactive 5-step onboarding wizard with website type and goal selection.
-2. Step 2: Automated database scan discovering all registered post types with dynamic metrics.
-3. Step 3: Structured post type cards with collapsible sample drawers and WooCommerce category filter.
-4. Step 4: Real-time asynchronous content vectorization with progress bar and terminal logs.
-5. Step 5: Live simulated chat preview with interactive product advice, stock verification, and order tracking.
+1. Setup wizard: website type and goal.
+2. Site scan with all detected content types.
+3. Choosing content types, with detected taxonomies.
+4. Content sync with progress and log.
+5. Chat preview.
 
 == Changelog ==
 
+= 2.3.0 =
+* Detection: lists every public custom post type and non-public types that have an admin screen (flagged "Not public"); internal, order, coupon, form-entry and payment types stay hidden.
+* Detection: taxonomies shared by several post types, WooCommerce brands and custom product taxonomies are now included; new "Taxonomies to include" setting.
+* Fix: WooCommerce product real-time sync and order badges never ran, because the plugin started before WooCommerce loaded.
+* Fix: saving the Scraper or Widget settings form reset the other form's settings and could send you back to the setup wizard.
+* Fix: password-protected posts and products were sent to the knowledge base.
+* Fix: scheduled posts, imports and WP-CLI updates were not synced; deleted posts were not always removed.
+* Fix: the scraper could stop early or skip items when some items in a batch were skipped.
+* Fix: the "Content Extraction Method" and "Batch Size" settings were ignored by the standalone scraper.
+* Fix: connecting with an Assistant ID set the public ID as the REST API secret. It now connects the widget only.
+* Fix: one-click connect state is now tied to the admin who started it, and site names with special characters no longer break the connect link.
+* Fix: PHP warning on the setup wizard page; double-escaped titles in the wizard.
+* Clearer errors, and retries, when the Crescelo server is unreachable or returns an error page.
+* The connection key is no longer printed into admin page HTML.
+* Uninstall now removes all options and temporary data, on every site of a multisite network.
+* Coding standards and WordPress.org guideline updates.
+
 = 2.2.1 =
-* Fixed wizard step pane isolation so inactive steps do not render prematurely in the DOM flow.
-* Enhanced Step 2 database scanner with an animated multi-phase progress bar and dynamic metrics cards for all registered post types.
-* Redesigned Step 3 content curation with structured card components, collapsible sample content drawers, and quick selection toolbar.
-* Upgraded Step 5 with an interactive simulated preview supporting live test messages, deterministic stock verification, and order inquiry prompts.
-* Added deterministic WooCommerce stock checking (`/stock-check`), order lookup (`/order-lookup`), and customer-driven cancellation (`/order-cancel`) with HPOS admin badges.
-* Synchronized siteName and siteUrl parameters across WordPress localization and onboarding wizard state.
+* Setup wizard and dashboard improvements; WooCommerce stock check, order lookup and order cancellation endpoints.
 
 = 2.2.0 =
-* Full WordPress.org compliance: slug updated to `crescelo`, text domain set to `crescelo`, strict sanitization and output escaping.
-* Standardized script enqueueing using `wp_enqueue_script` and `script_loader_tag`.
-* Added backward compatibility option mappings for existing installations.
-* Added explicit Third-Party Service Disclosure for Crescelo Cloud in compliance with Guideline 7.
-* Enhanced `$wpdb->prepare` queries for document attachments and product variations.
+* Renamed to `crescelo` (slug and text domain); sanitization and escaping updates.
 
 = 2.1.0 =
-* Feature: Admin Post Type Selection - choose which post types (Pages, Posts, Products, Custom Post Types) to allow for scraping.
-* Feature: One-Click Website Scraper with interactive real-time progress bar and live terminal logging.
-* Feature: Rich metadata extraction - captures categories, tags, custom taxonomies, and public custom fields (ACF).
-* Feature: Multiple scraping methods - clean database content or rendered HTML extraction.
-* Enhancement: Real-time synchronization hooks now dynamically handle all allowed post types.
+* Post type selection, one-click scraper, metadata and taxonomy extraction, rendered-HTML extraction mode.
 
 = 2.0.0 =
-* Major release: Added 5-step interactive onboarding wizard in WordPress admin.
-* Added automated database scanner for pages, WooCommerce catalog, and media documents.
-* Added interactive WooCommerce Product Cards and in-chat Add-to-Cart actions.
-* Added live REST API (`/wp-json/crescelo/v1/stock-check`) for real-time stock and price verification.
-* Added incremental background synchronization hooks for posts, pages, and WooCommerce products.
+* Setup wizard, database scanner, WooCommerce product cards, stock check endpoint, real-time sync.
 
 = 1.0.0 =
-* Initial release with basic chat widget integration.
+* Initial release.
+
+== Upgrade Notice ==
+
+= 2.3.0 =
+Fixes WooCommerce product sync, settings being reset when saving, and missing custom post types and taxonomies. Recommended for all users.

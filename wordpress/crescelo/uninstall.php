@@ -1,70 +1,80 @@
 <?php
 /**
- * Fired when the plugin is uninstalled via WordPress Admin.
+ * Runs when the plugin is deleted from the Plugins screen.
  *
- * Removes all persistent options and transients stored by Crescelo,
- * including connection credentials and scraper configurations.
+ * Removes every option and transient Crescelo stored, including connection
+ * credentials, on every site of a multisite network. Content already sent to
+ * the Crescelo service is managed from the Crescelo dashboard.
  *
  * @package Crescelo
  */
 
-if (!defined('WP_UNINSTALL_PLUGIN')) {
-    exit;
+if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
+	exit;
 }
 
-$crescelo_options = [
-    // Standard crescelo_* keys
-    'crescelo_host_url',
-    'crescelo_id',
-    'crescelo_api_key',
-    'crescelo_site_secret',
-    'crescelo_account_email',
-    'crescelo_assistant_name',
-    'crescelo_connected_at',
-    'crescelo_enabled',
-    'crescelo_wizard_completed',
-    'crescelo_allowed_post_types',
-    'crescelo_scrape_include_meta',
-    'crescelo_scrape_include_taxonomies',
-    'crescelo_scrape_include_excerpt',
-    'crescelo_scrape_method',
-    'crescelo_batch_size',
-    'crescelo_auto_sync',
-    'crescelo_ecommerce_enabled',
-    'crescelo_allow_order_cancellation',
-    'crescelo_website_type',
-    'crescelo_objective',
-    'crescelo_features',
-    'crescelo_last_scraped',
-    'crescelo_scrape_stats',
-    // Legacy ai_assistant_* keys
-    'ai_assistant_host_url',
-    'ai_assistant_id',
-    'ai_assistant_api_key',
-    'ai_assistant_site_secret',
-    'ai_assistant_account_email',
-    'ai_assistant_assistant_name',
-    'ai_assistant_connected_at',
-    'ai_assistant_enabled',
-    'ai_assistant_wizard_completed',
-    'ai_assistant_allowed_post_types',
-    'ai_assistant_scrape_include_meta',
-    'ai_assistant_scrape_include_taxonomies',
-    'ai_assistant_scrape_include_excerpt',
-    'ai_assistant_scrape_method',
-    'ai_assistant_batch_size',
-    'ai_assistant_auto_sync',
-    'ai_assistant_website_type',
-    'ai_assistant_objective',
-    'ai_assistant_features',
-    'ai_assistant_last_scraped',
-    'ai_assistant_scrape_stats',
-];
+/**
+ * Delete this plugin's options and transients on the current site.
+ */
+function crescelo_uninstall_site() {
+	global $wpdb;
 
-foreach ($crescelo_options as $option_name) {
-    delete_option($option_name);
+	$keys = array(
+		'host_url',
+		'id',
+		'api_key',
+		'site_secret',
+		'account_email',
+		'assistant_name',
+		'connected_at',
+		'enabled',
+		'wizard_completed',
+		'allowed_post_types',
+		'excluded_taxonomies',
+		'scrape_include_meta',
+		'scrape_include_taxonomies',
+		'scrape_include_excerpt',
+		'scrape_method',
+		'batch_size',
+		'auto_sync',
+		'ecommerce_enabled',
+		'allow_order_cancellation',
+		'website_type',
+		'objective',
+		'features',
+		'last_scraped',
+		'scrape_stats',
+		'db_version',
+	);
+
+	foreach ( $keys as $key ) {
+		delete_option( 'crescelo_' . $key );
+		delete_option( 'ai_assistant_' . $key ); // Pre-2.2 option names.
+	}
+
+	// Transients with dynamic names (one-click connect state tokens, per-user notices).
+	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- one-off cleanup on uninstall.
+	$wpdb->query(
+		$wpdb->prepare(
+			"DELETE FROM {$wpdb->options} WHERE option_name LIKE %s OR option_name LIKE %s",
+			$wpdb->esc_like( '_transient_crescelo_' ) . '%',
+			$wpdb->esc_like( '_transient_timeout_crescelo_' ) . '%'
+		)
+	);
 }
 
-// Delete transients
-delete_transient('crescelo_admin_notice');
-delete_transient('crescelo_admin_error');
+if ( is_multisite() ) {
+	$crescelo_site_ids = get_sites(
+		array(
+			'fields' => 'ids',
+			'number' => 0,
+		)
+	);
+	foreach ( $crescelo_site_ids as $crescelo_site_id ) {
+		switch_to_blog( $crescelo_site_id );
+		crescelo_uninstall_site();
+		restore_current_blog();
+	}
+} else {
+	crescelo_uninstall_site();
+}
