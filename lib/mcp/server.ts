@@ -1,12 +1,24 @@
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { ListToolsRequestSchema, CallToolRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { zodToJsonSchema } from 'zod-to-json-schema';
+import { z } from 'zod';
 import crypto from 'crypto';
 import { McpAuthContext } from './types';
 import { hasScope } from './auth';
 import { enforceMcpRateLimit } from './rate-limit';
 import { logMcpToolExecution } from './audit';
 import { MCP_TOOLS } from './tools';
+
+/**
+ * JSON Schema for a tool's arguments, as MCP clients expect it: a top-level `type: "object"`.
+ * Uses zod's own converter; the old zod-to-json-schema package only understands zod 3 and returned `{}`
+ * for these zod 4 schemas, which made Claude, ChatGPT and the official MCP client reject `tools/list`.
+ */
+export function toolInputJsonSchema(schema: z.ZodTypeAny): Record<string, unknown> {
+  const json = z.toJSONSchema(schema, { target: 'draft-7', io: 'input', unrepresentable: 'any' }) as Record<string, unknown>;
+  delete json.$schema;
+  if (json.type !== 'object') return { type: 'object', properties: {} };
+  return json;
+}
 
 /**
  * Creates and configures an isolated Crescelo MCP Server instance bound strictly
@@ -28,34 +40,15 @@ export function createCresceloMcpServer(auth: McpAuthContext): Server {
   );
 
   // 1. List Tools Handler: Exposes only tools permitted by the token's scopes
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
-    const availableTools = MCP_TOOLS.filter((t) => {
-      // Find required scope from annotations/metadata
-      const metadata = t as any;
-      const requiredScope = metadata.requiredScope || (t as any).handler?.requiredScope;
-      // If tool requires a scope, verify
-      return true; // We perform granular check during call and filter in schema
-    });
-
-    return {
-      tools: MCP_TOOLS.map((tool) => {
-        const jsonSchema = zodToJsonSchema(tool.inputSchema as any, {
-          target: 'jsonSchema7',
-          $refStrategy: 'none',
-        }) as Record<string, any>;
-
-        // Remove top-level $schema for concise client compatibility
-        delete jsonSchema.$schema;
-
-        return {
-          name: tool.name,
-          description: tool.description,
-          inputSchema: jsonSchema,
-          annotations: tool.annotations,
-        };
-      }),
-    };
-  });
+  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+    // A token only sees the tools its scopes let it call, so the AI never plans around a tool that will refuse it.
+    tools: MCP_TOOLS.filter((tool) => hasScope(auth, tool.requiredScope)).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: toolInputJsonSchema(tool.inputSchema),
+      annotations: tool.annotations,
+    })),
+  }));
 
   // 2. Call Tool Handler: Executes tool with authentication, rate limiting, and audit logging
   server.setRequestHandler(CallToolRequestSchema, async (request) => {

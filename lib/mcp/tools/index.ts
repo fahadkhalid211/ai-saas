@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { McpAuthContext } from '../types';
+import { McpAuthContext, McpScope } from '../types';
 import { getBusinessInformationMetadata, handleGetBusinessInformation } from './business';
 import { listServicesMetadata, getServiceMetadata, handleListServices, handleGetService } from './services';
 import { searchKnowledgeMetadata, handleSearchKnowledge } from './knowledge';
@@ -29,6 +29,8 @@ export interface RegisteredMcpToolDefinition {
     requiresConfirmationHint?: boolean;
     destructiveHint?: boolean;
   };
+  /** Scope the token needs to see and call this tool. */
+  requiredScope: McpScope;
   inputSchema: z.ZodTypeAny;
   handler: (args: any, auth: McpAuthContext) => Promise<any>;
 }
@@ -39,6 +41,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getBusinessInformationMetadata.name,
     description: getBusinessInformationMetadata.description,
     annotations: getBusinessInformationMetadata.annotations,
+    requiredScope: getBusinessInformationMetadata.requiredScope,
     inputSchema: z.object({}),
     handler: (args, auth) => handleGetBusinessInformation(args, auth),
   },
@@ -48,6 +51,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: listServicesMetadata.name,
     description: listServicesMetadata.description,
     annotations: listServicesMetadata.annotations,
+    requiredScope: listServicesMetadata.requiredScope,
     inputSchema: z.object({}),
     handler: (args, auth) => handleListServices(args, auth),
   },
@@ -55,6 +59,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getServiceMetadata.name,
     description: getServiceMetadata.description,
     annotations: getServiceMetadata.annotations,
+    requiredScope: getServiceMetadata.requiredScope,
     inputSchema: z.object({
       serviceId: z.string().optional().describe('Unique ID of the service to retrieve'),
       name: z.string().optional().describe('Name or keyword of the service to look up'),
@@ -67,6 +72,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: searchKnowledgeMetadata.name,
     description: searchKnowledgeMetadata.description,
     annotations: searchKnowledgeMetadata.annotations,
+    requiredScope: searchKnowledgeMetadata.requiredScope,
     inputSchema: z.object({
       query: z.string().describe('The search query or factual question to look up in documentation and guides'),
       limit: z.number().int().min(1).max(20).optional().describe('Maximum number of knowledge chunks to return (default: 5)'),
@@ -79,6 +85,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: checkAvailabilityMetadata.name,
     description: checkAvailabilityMetadata.description,
     annotations: checkAvailabilityMetadata.annotations,
+    requiredScope: checkAvailabilityMetadata.requiredScope,
     inputSchema: z.object({
       date: z.string().describe("Target date in YYYY-MM-DD format (e.g. '2026-10-15')"),
       durationMinutes: z.number().int().min(5).max(480).optional().describe('Desired consultation duration in minutes'),
@@ -93,6 +100,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: createBookingMetadata.name,
     description: createBookingMetadata.description,
     annotations: createBookingMetadata.annotations,
+    requiredScope: createBookingMetadata.requiredScope,
     inputSchema: z.object({
       date: z.string().describe("Booking date in YYYY-MM-DD format (e.g. '2026-10-15')"),
       timeSlot: z.string().describe('Booking time slot in HH:MM or 12h format (e.g. "14:00" or "2:00 PM")'),
@@ -111,6 +119,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getBookingMetadata.name,
     description: getBookingMetadata.description,
     annotations: getBookingMetadata.annotations,
+    requiredScope: getBookingMetadata.requiredScope,
     inputSchema: z.object({
       bookingId: z.string().optional().describe('Appointment ID to look up'),
       customerEmail: z.string().optional().describe('Customer email address to find all bookings for'),
@@ -121,6 +130,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: cancelBookingMetadata.name,
     description: cancelBookingMetadata.description,
     annotations: cancelBookingMetadata.annotations,
+    requiredScope: cancelBookingMetadata.requiredScope,
     inputSchema: z.object({
       bookingId: z.string().describe('Unique ID of the booking to cancel'),
       reason: z.string().optional().describe('Customer explanation or reason for cancellation'),
@@ -134,6 +144,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: createLeadMetadata.name,
     description: createLeadMetadata.description,
     annotations: createLeadMetadata.annotations,
+    requiredScope: createLeadMetadata.requiredScope,
     inputSchema: z.object({
       email: z.string().email().describe('Valid contact email address of the lead'),
       name: z.string().optional().describe('Full name of the prospective customer'),
@@ -149,6 +160,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: searchProductsMetadata.name,
     description: searchProductsMetadata.description,
     annotations: searchProductsMetadata.annotations,
+    requiredScope: searchProductsMetadata.requiredScope,
     inputSchema: z.object({
       query: z.string().describe('Product search terms (e.g. "wireless headphones", "jacket")'),
       category: z.string().optional().describe('Category filter (e.g. "Electronics", "Clothing")'),
@@ -161,6 +173,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getProductMetadata.name,
     description: getProductMetadata.description,
     annotations: getProductMetadata.annotations,
+    requiredScope: getProductMetadata.requiredScope,
     inputSchema: z.object({
       productId: z.union([z.string(), z.number()]).optional().describe('WooCommerce or internal product ID'),
       sku: z.string().optional().describe('Product SKU identifier'),
@@ -173,6 +186,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getBookingSummaryMetadata.name,
     description: getBookingSummaryMetadata.description,
     annotations: getBookingSummaryMetadata.annotations,
+    requiredScope: getBookingSummaryMetadata.requiredScope,
     inputSchema: z.object({
       days: z.number().int().min(1).max(365).optional().describe('Timeframe in days (default: 30)'),
     }),
@@ -182,6 +196,7 @@ export const MCP_TOOLS: RegisteredMcpToolDefinition[] = [
     name: getLeadSummaryMetadata.name,
     description: getLeadSummaryMetadata.description,
     annotations: getLeadSummaryMetadata.annotations,
+    requiredScope: getLeadSummaryMetadata.requiredScope,
     inputSchema: z.object({
       days: z.number().int().min(1).max(365).optional().describe('Timeframe in days (default: 30)'),
     }),
