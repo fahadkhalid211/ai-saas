@@ -1,8 +1,8 @@
 // Tells Bing, Yandex and other IndexNow engines which pages exist, so they are crawled (and reach ChatGPT search / Copilot) within
-// hours instead of weeks. Run after a deploy:  INDEXNOW_KEY=<key> node scripts/indexnow.mjs [https://www.crescelo.com]
-const key = process.env.INDEXNOW_KEY;
+// hours instead of weeks. Run after a deploy:  node scripts/indexnow.mjs [https://www.crescelo.com]
+// The key is public by design: it is served from public/<key>.txt. INDEXNOW_KEY overrides it.
+const key = process.env.INDEXNOW_KEY?.trim() || 'c708649dcec3437bb8ace78d42c16b2f';
 const origin = (process.argv[2] || 'https://www.crescelo.com').replace(/\/$/, '');
-if (!key) { console.error('Set INDEXNOW_KEY (and the same value on the server) first.'); process.exit(1); }
 
 const xml = await (await fetch(`${origin}/sitemap.xml`)).text();
 const urls = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
