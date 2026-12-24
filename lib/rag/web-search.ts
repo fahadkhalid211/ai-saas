@@ -238,7 +238,7 @@ export async function ingestWebSearchResults(
   const textsToEmbed = rawChunks.map((c) => c.content);
 
   // 3. Generate embeddings
-  const embeddings = await generateEmbeddingsBatch(textsToEmbed);
+  const embeddings = await generateEmbeddingsBatch(textsToEmbed, 'passage', { rest: false });
 
   // 4. Save chunk records with explicit metadata URL
   const chunkRecords = rawChunks.map((chunk, i) => {

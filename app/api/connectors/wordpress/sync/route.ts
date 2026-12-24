@@ -7,6 +7,7 @@ import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { authorizeConnectorCall, presentedConnectorKey } from '@/lib/connectors/wordpress-auth';
 import { wordpressKnowledgeBlock } from '@/lib/connectors/wordpress-quota';
 import { formatWordPressItem, normalizeBatchType } from '@/lib/connectors/wordpress-format';
+import { unchangedChunkCount, wordpressContentHash } from '@/lib/connectors/wordpress-index';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -80,6 +81,7 @@ export async function POST(req: NextRequest) {
 
     const existingSources = await Database.getKnowledgeSources(assistantId);
     let totalNewChunks = 0;
+    let unchangedCount = 0;
     const processedItems: Array<{ id: string | number; title: string; chunks: number }> = [];
 
     for (const item of items) {
@@ -88,11 +90,21 @@ export async function POST(req: NextRequest) {
       const itemIdentifier = `[WP:${batchType}:${item.id}]`;
       const itemTitle = `${itemIdentifier} ${item.title || 'Untitled'}`;
 
-      // 1. Delete previous version of this item if already indexed
       const matchedSource = existingSources.find(
         (s) => s.title.startsWith(itemIdentifier) || s.id === `src_${batchType}_${item.id}`
       );
 
+      // Same content as last time: keep what is indexed and spend no CPU on it.
+      const contentHash = wordpressContentHash(item, batchType);
+      const kept = await unchangedChunkCount(matchedSource, contentHash);
+      if (kept > 0) {
+        unchangedCount++;
+        totalNewChunks += kept;
+        processedItems.push({ id: item.id, title: item.title, chunks: kept });
+        continue;
+      }
+
+      // 1. Delete previous version of this item if already indexed
       if (matchedSource) {
         try {
           await Database.deleteChunksBySource(matchedSource.id);
@@ -156,6 +168,7 @@ export async function POST(req: NextRequest) {
           price: item.price || '',
           url: item.url || '',
           imageUrl: item.imageUrl || '',
+          contentHash,
         },
         embedding: embeddings[i],
       }));
@@ -178,13 +191,14 @@ export async function POST(req: NextRequest) {
     }
 
     // 8. Invalidate vector search cache
-    clearRetrievalCache(assistantId);
+    if (unchangedCount < items.length) clearRetrievalCache(assistantId);
 
     return NextResponse.json(
       {
         success: true,
         processedCount: processedItems.length,
         totalChunks: totalNewChunks,
+        unchangedCount,
         items: processedItems,
       },
       {

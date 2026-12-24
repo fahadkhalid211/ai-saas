@@ -90,37 +90,57 @@ export async function generateEmbedding(text: string, kind: EmbeddingKind = 'que
   return fallbackEmbedding(clean, 384);
 }
 
+// Bulk embedding uses the same CPU that serves the website, so it goes one passage at a time, across all requests, with
+// a short rest after each. EMBEDDING_REST_RATIO is the rest as a share of the time the passage took (0 turns it off).
+const REST_MAX_PER_PASSAGE_MS = 500;
+// Ceiling on the rest added to one call, so a large upload or sync does not run into its request timeout.
+const REST_MAX_PER_CALL_MS = 15_000;
+
+function restRatio(): number {
+  const raw = process.env.EMBEDDING_REST_RATIO;
+  const n = raw === undefined || raw === '' ? 0.5 : Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+let bulkLane: Promise<unknown> = Promise.resolve();
+
+function inBulkLane<T>(task: () => Promise<T>): Promise<T> {
+  const run = bulkLane.then(task, task);
+  bulkLane = run.catch(() => undefined);
+  return run;
+}
+
 /**
- * Generate embeddings for multiple text chunks.
- *
- * Runs with bounded concurrency instead of one-at-a-time: a document that
- * chunks into hundreds of pieces (a large CSV, a long transcript) used to
- * take one inference call per chunk in strict sequence, which is the main
- * reason large knowledge-base uploads were slow enough to trip the upload
- * route's processing timeout. The local transformer pipeline itself is
- * still single-threaded CPU work, but overlapping calls lets the event loop
- * pipeline tokenization/post-processing of one chunk while the model runs
- * on another, and — more importantly — bounds worst-case latency to
- * (n / concurrency) calls instead of n.
+ * Generate embeddings for multiple text chunks, gently: see above. Pass `rest: false` only when a visitor is waiting
+ * for the answer.
  */
 export async function generateEmbeddingsBatch(
   texts: string[],
-  concurrency: number = 8,
-  kind: EmbeddingKind = 'passage'
+  kind: EmbeddingKind = 'passage',
+  { rest = true }: { rest?: boolean } = {}
 ): Promise<number[][]> {
-  const results: number[][] = new Array(texts.length);
-  let nextIndex = 0;
+  const results: number[][] = [];
+  const ratio = rest ? restRatio() : 0;
+  let restLeft = REST_MAX_PER_CALL_MS;
 
-  async function worker() {
-    while (true) {
-      const i = nextIndex++;
-      if (i >= texts.length) return;
-      results[i] = await generateEmbedding(texts[i], kind);
+  for (const text of texts) {
+    if (!rest) {
+      results.push(await generateEmbedding(text, kind));
+      continue;
     }
+    results.push(
+      await inBulkLane(async () => {
+        const started = performance.now();
+        const vector = await generateEmbedding(text, kind);
+        const pause = Math.min((performance.now() - started) * ratio, REST_MAX_PER_PASSAGE_MS, restLeft);
+        if (pause >= 1) {
+          restLeft -= pause;
+          await new Promise((resolve) => setTimeout(resolve, pause));
+        }
+        return vector;
+      })
+    );
   }
-
-  const workerCount = Math.max(1, Math.min(concurrency, texts.length));
-  await Promise.all(Array.from({ length: workerCount }, () => worker()));
 
   return results;
 }

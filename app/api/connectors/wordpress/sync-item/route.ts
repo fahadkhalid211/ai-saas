@@ -7,6 +7,7 @@ import { enforceRateLimit } from '@/lib/security/rate-limit';
 import { authorizeConnectorCall, presentedConnectorKey } from '@/lib/connectors/wordpress-auth';
 import { wordpressKnowledgeBlock } from '@/lib/connectors/wordpress-quota';
 import { formatWordPressItem, normalizeBatchType } from '@/lib/connectors/wordpress-format';
+import { unchangedChunkCount, wordpressContentHash } from '@/lib/connectors/wordpress-index';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,6 +88,16 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Same content as last time (saving a post in WordPress sends it even if nothing changed): keep what is indexed.
+    const contentHash = wordpressContentHash(item, batchType);
+    const kept = await unchangedChunkCount(matchedSource, contentHash);
+    if (kept > 0) {
+      return NextResponse.json(
+        { success: true, action: 'unchanged', id: item.id, chunks: kept },
+        { status: 200, headers: { 'Access-Control-Allow-Origin': '*' } }
+      );
+    }
+
     // Handle Update / Insert
     if (matchedSource) {
       await Database.deleteChunksBySource(matchedSource.id);
@@ -125,7 +136,7 @@ export async function POST(req: NextRequest) {
       content: chunk.content,
       chunkIndex: chunk.chunkIndex,
       tokenCount: chunk.tokenCount,
-      metadata: { ...chunk.metadata, sourceTitle: itemTitle, wpId: item.id },
+      metadata: { ...chunk.metadata, sourceTitle: itemTitle, wpId: item.id, contentHash },
       embedding: embeddings[i],
     }));
 

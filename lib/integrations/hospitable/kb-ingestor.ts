@@ -98,7 +98,7 @@ export async function ingestHospitableDocument(
   }
 
   // 4. Generate embeddings in batch
-  const embeddings = await generateEmbeddingsBatch(rawChunks, 8, 'passage');
+  const embeddings = await generateEmbeddingsBatch(rawChunks, 'passage');
 
   // 5. Save chunks
   await Database.saveChunks(
