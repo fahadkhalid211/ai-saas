@@ -4,8 +4,7 @@ import zipfile
 def package():
     src_dir = os.path.abspath('wordpress/crescelo')
     targets = [
-        ('public/wordpress/crescelo.zip', 'crescelo/'),
-        ('public/wordpress/ai-business-assistant.zip', 'crescelo/'),
+        ('wordpress-org-assets/crescelo.zip', 'crescelo/'),
     ]
 
     for rel_out, prefix in targets:
