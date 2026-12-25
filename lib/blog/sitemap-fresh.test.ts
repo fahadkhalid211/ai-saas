@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import sitemap, { dynamic } from '../../app/sitemap';
 import { ARTICLES_PER_DAY, FIRST_RELEASE } from './schedule';
-import { translatedSlugs } from './translations';
 
 afterEach(() => vi.useRealTimers());
 
@@ -26,20 +25,12 @@ describe('the sitemap and the daily article release', () => {
     expect(articlesAt(at(9))).toBe(ARTICLES_PER_DAY * 10);
   });
 
-  it('submits the Spanish pages and the translated Spanish articles from the first day, with every language as an alternate', () => {
+  it('submits English addresses only', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(new Date(new Date(FIRST_RELEASE).getTime() - 3_600_000)); // before any English article is released
+    vi.setSystemTime(new Date(FIRST_RELEASE));
     const urls = sitemap();
-    const es = urls.filter((e) => e.url.includes('/es'));
-    expect(es.some((e) => e.url === 'https://www.crescelo.com/es')).toBe(true);
-    expect(es.some((e) => e.url === 'https://www.crescelo.com/es/pricing')).toBe(true);
-    const spanishArticles = es.filter((e) => e.url.includes('/es/blog/'));
-    expect(spanishArticles.map((e) => e.url.split('/es/blog/')[1]).sort()).toEqual(translatedSlugs('es').sort());
-    // the target article, with its alternates complete (the page itself lists all five)
-    const target = urls.find((e) => e.url === 'https://www.crescelo.com/es/blog/conversational-lead-capture');
-    expect(Object.keys((target?.alternates?.languages as Record<string, string>) || {}).sort()).toEqual(['en', 'es', 'fi', 'it', 'sv', 'x-default']);
-    // Swedish, Finnish and Italian are not submitted yet
-    expect(urls.some((e) => /crescelo\.com\/(sv|fi|it)(\/|$)/.test(e.url))).toBe(false);
+    expect(urls.some((e) => e.url === 'https://www.crescelo.com/pricing')).toBe(true);
+    expect(urls.filter((e) => /crescelo\.com\/(sv|fi|it|es)(\/|$)/.test(e.url))).toEqual([]);
   });
 
   it('never loses an article from one day to the next', () => {

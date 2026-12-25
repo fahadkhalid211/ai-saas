@@ -13,11 +13,12 @@ const base = (over: Partial<RoutingInput>): RoutingInput => ({
 });
 
 describe('paths', () => {
-  it('prefixes every language but English', () => {
-    expect(localizeHref('/pricing', 'sv')).toBe('/sv/pricing');
-    expect(localizeHref('/', 'fi')).toBe('/fi');
+  // English only for now: every link points at the plain address.
+  it('gives every public page one address, without a language prefix', () => {
+    expect(localizeHref('/pricing', 'sv')).toBe('/pricing');
+    expect(localizeHref('/', 'fi')).toBe('/');
     expect(localizeHref('/sv/pricing', 'en')).toBe('/pricing');
-    expect(localizeHref('/pricing?x=1#a', 'es')).toBe('/es/pricing?x=1#a');
+    expect(localizeHref('/es/pricing?x=1#a', 'es')).toBe('/pricing?x=1#a');
   });
   it('leaves the app, files and other sites alone', () => {
     expect(localizeHref('/dashboard', 'sv')).toBe('/dashboard');
@@ -27,43 +28,28 @@ describe('paths', () => {
     expect(isLocalizablePath('/blog/feed.xml')).toBe(false);
     expect(isLocalizablePath('/api/x')).toBe(false);
   });
-  it('splits a language off an address', () => {
+  it('still recognises an old language prefix', () => {
     expect(splitLocale('/sv/blog/x')).toEqual({ locale: 'sv', path: '/blog/x' });
     expect(splitLocale('/svensk')).toEqual({ locale: null, path: '/svensk' });
-    expect(alternatesFor('/pricing').map((a) => a.path)).toEqual(['/pricing', '/sv/pricing', '/fi/pricing', '/it/pricing', '/es/pricing']);
+    expect(alternatesFor('/pricing').map((a) => a.path)).toEqual(['/pricing']);
   });
 });
 
 describe('routing decisions', () => {
-  it('sends a first-time visitor from Sweden to Swedish, once, and says it was automatic', () => {
-    const d = decideRoute(base({ country: 'SE' }));
-    expect(d).toMatchObject({ action: 'redirect', to: '/sv/pricing', private: true });
-    expect((d as any).cookies.map((c: any) => c.name)).toContain('crescelo_locale_src');
+  it('never sends a visitor to another language, whatever their country, browser or saved choice', () => {
+    const english = { action: 'rewrite', to: '/en/pricing' };
+    expect(decideRoute(base({ country: 'SE' }))).toEqual(english);
+    expect(decideRoute(base({ acceptLanguage: 'es-ES,es;q=0.9' }))).toEqual(english);
+    expect(decideRoute(base({ country: 'US', cookies: { locale: 'fi' } }))).toEqual(english);
+    expect(decideRoute(base({ pathname: '/blog/a-post', country: 'SE' }))).toEqual({ action: 'rewrite', to: '/en/blog/a-post' });
   });
-  it('never redirects crawlers or non-page requests', () => {
-    expect(decideRoute(base({ country: 'SE', userAgent: 'Googlebot/2.1' })).action).toBe('rewrite');
-    expect(decideRoute(base({ country: 'SE', accept: 'application/json' })).action).toBe('rewrite');
+  it('moves old language addresses to the English page for good', () => {
+    for (const [from, to] of [['/en/pricing', '/pricing'], ['/sv/pricing', '/pricing'], ['/es/blog/a-post', '/blog/a-post'], ['/sv/dashboard', '/dashboard']]) {
+      expect(decideRoute(base({ pathname: from }))).toMatchObject({ action: 'redirect', to, status: 308 });
+    }
   });
-  it('lets a saved choice win, including English', () => {
-    expect(decideRoute(base({ country: 'SE', cookies: { locale: 'en' } }))).toEqual({ action: 'rewrite', to: '/en/pricing' });
-    expect(decideRoute(base({ country: 'US', cookies: { locale: 'fi' } }))).toMatchObject({ action: 'redirect', to: '/fi/pricing' });
-  });
-  it('uses the browser language when there is no country', () => {
-    expect(decideRoute(base({ acceptLanguage: 'es-ES,es;q=0.9,en;q=0.5' }))).toMatchObject({ to: '/es/pricing' });
-    expect(decideRoute(base({ acceptLanguage: 'en-US,en;q=0.9,sv;q=0.4' })).action).toBe('rewrite');
-  });
-  it('keeps one address per language', () => {
-    expect(decideRoute(base({ pathname: '/en/pricing' }))).toMatchObject({ action: 'redirect', to: '/pricing', status: 308 });
-    expect(decideRoute(base({ pathname: '/sv/pricing' }))).toEqual({ action: 'pass' });
-    expect(decideRoute(base({ pathname: '/sv/dashboard' }))).toMatchObject({ to: '/dashboard' });
-  });
-  it('retains localized route on blog articles and passes them through', () => {
-    expect(decideRoute(base({ pathname: '/blog/other', country: 'SE' }))).toMatchObject({ to: '/sv/blog/other' });
-    expect(decideRoute(base({ pathname: '/blog/a-post', country: 'SE' }))).toMatchObject({ to: '/sv/blog/a-post' });
-    expect(decideRoute(base({ pathname: '/sv/blog/other' }))).toEqual({ action: 'pass' });
-  });
-  it('serves the signed-in screens in the saved or detected language at the same address', () => {
-    expect(decideRoute(base({ pathname: '/dashboard', cookies: { locale: 'it' } }))).toEqual({ action: 'rewrite', to: '/it/dashboard' });
+  it('serves the signed-in screens in English at the same address', () => {
+    expect(decideRoute(base({ pathname: '/dashboard', cookies: { locale: 'it' } }))).toEqual({ action: 'rewrite', to: '/en/dashboard' });
     expect(decideRoute(base({ pathname: '/embed/abc', cookies: { locale: 'it' } }))).toEqual({ action: 'rewrite', to: '/en/embed/abc' });
   });
 });
@@ -80,12 +66,9 @@ describe('translate', () => {
 });
 
 describe('structured data', () => {
-  it('moves page addresses and the language, not the shared identities or images', () => {
-    const out: any = localizeJsonLd({ inLanguage: 'en', url: 'https://x.com/pricing', '@id': 'https://x.com/#organization', image: 'https://x.com/opengraph-image' }, 'sv', 'https://x.com');
-    expect(out.inLanguage).toBe('sv');
-    expect(out.url).toBe('https://x.com/sv/pricing');
-    expect(out['@id']).toBe('https://x.com/#organization');
-    expect(out.image).toBe('https://x.com/opengraph-image');
+  it('keeps the plain page address and leaves shared identities and images alone', () => {
+    const out: any = localizeJsonLd({ inLanguage: 'en', url: 'https://x.com/pricing', '@id': 'https://x.com/#organization', image: 'https://x.com/opengraph-image' }, 'en', 'https://x.com');
+    expect(out).toMatchObject({ inLanguage: 'en', url: 'https://x.com/pricing', '@id': 'https://x.com/#organization', image: 'https://x.com/opengraph-image' });
   });
 });
 
