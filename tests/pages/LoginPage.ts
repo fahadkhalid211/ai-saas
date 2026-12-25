@@ -24,6 +24,8 @@ export class LoginPage {
   }
 
   async goto(locale = 'en') {
+    // On a phone the cookie popup covers the page until the visitor answers it. Start as a visitor who already declined.
+    await this.page.addInitScript(() => localStorage.setItem('crescelo_cookie_consent', 'denied'));
     await this.page.goto(`/${locale}/login`, { waitUntil: 'domcontentloaded' });
   }
 

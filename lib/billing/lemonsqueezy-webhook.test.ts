@@ -75,7 +75,8 @@ describe('Lemon Squeezy webhook', () => {
     expect(billing.billingInterval).toBe('monthly');
     expect(billing.trialEndsAt).toBe('2026-11-05T09:00:00.000000Z');
     expect(billing.paymentMethod).toMatchObject({ brand: 'visa', last4: '4242' });
-    expect(trialInfo(billing).status).toBe('trialing');
+    // judged on a day inside the fixture's trial, so the test does not expire with it
+    expect(trialInfo(billing, new Date('2026-10-23T00:00:00Z')).status).toBe('trialing');
     expect(serviceBlocked(billing)).toBe(false);
   });
 
