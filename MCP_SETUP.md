@@ -43,20 +43,29 @@ Add the Crescelo MCP server to your `claude_desktop_config.json`:
 - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
 - **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
 
+Claude Desktop starts local (stdio) servers from this file, so remote servers go through the `mcp-remote` bridge (needs Node.js 18+):
+
 ```json
 {
   "mcpServers": {
     "crescelo": {
-      "url": "https://www.crescelo.com/api/mcp",
-      "headers": {
-        "Authorization": "Bearer cres_mcp_YOUR_SECRET_TOKEN"
+      "command": "npx",
+      "args": [
+        "-y",
+        "mcp-remote",
+        "https://www.crescelo.com/api/mcp",
+        "--header",
+        "Authorization:${CRESCELO_MCP_TOKEN}"
+      ],
+      "env": {
+        "CRESCELO_MCP_TOKEN": "Bearer cres_mcp_YOUR_SECRET_TOKEN"
       }
     }
   }
 }
 ```
 
-Restart Claude Desktop. The hammer/tools icon will show Crescelo's 13 tools.
+Restart Claude Desktop. The tools menu shows the Crescelo tools your token's scopes allow (all 13 with every scope).
 
 ---
 

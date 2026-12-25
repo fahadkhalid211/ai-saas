@@ -2,501 +2,484 @@
 /**
  * Onboarding Wizard and Scraper Controller
  *
- * Manages secure AJAX endpoints for the interactive setup wizard and website scraping engine.
+ * Secure AJAX endpoints for the setup wizard and the website scraper.
+ * Every handler requires the `manage_options` capability and a valid nonce.
  *
  * @package Crescelo
  */
 
-if (!defined('ABSPATH')) {
-    exit;
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
 }
 
+/**
+ * AJAX handlers for the admin screens.
+ */
 class Crescelo_Wizard_Controller {
 
-    private $scanner;
-    private $client;
-
-    public function __construct(Crescelo_Site_Scanner $scanner, Crescelo_Client $client) {
-        $this->scanner = $scanner;
-        $this->client  = $client;
-
-        // Register AJAX handlers
-        add_action('wp_ajax_crescelo_wizard_scan', [$this, 'ajax_scan_site']);
-        add_action('wp_ajax_crescelo_wizard_register', [$this, 'ajax_register_assistant']);
-        add_action('wp_ajax_crescelo_wizard_sync_batch', [$this, 'ajax_sync_batch']);
-        add_action('wp_ajax_crescelo_wizard_finish', [$this, 'ajax_finish_setup']);
-        add_action('wp_ajax_crescelo_wizard_reset', [$this, 'ajax_reset_configuration']);
-        add_action('wp_ajax_crescelo_save_post_types', [$this, 'ajax_save_post_types']);
-        add_action('wp_ajax_crescelo_record_scrape_complete', [$this, 'ajax_record_scrape_complete']);
-        add_action('wp_ajax_crescelo_manual_connect_key', [$this, 'ajax_manual_connect_key']);
-        add_action('wp_ajax_crescelo_test_connection', [$this, 'ajax_test_connection']);
-        add_action('wp_ajax_crescelo_disconnect', [$this, 'ajax_disconnect']);
-    }
-
-    /**
-     * Check permissions and CSRF nonce.
-     */
-    private function verify_security() {
-        if (!current_user_can('manage_options')) {
-            wp_send_json_error(['error' => esc_html__('Unauthorized user capability.', 'crescelo')], 403);
-        }
-        check_ajax_referer('crescelo_wizard_nonce', 'nonce');
-    }
-
-    /**
-     * Step 2 / Diagnostic: Scan the WordPress site and database.
-     */
-    public function ajax_scan_site() {
-        $this->verify_security();
-
-        try {
-            $summary = $this->scanner->scan_site_summary();
-            wp_send_json_success($summary);
-        } catch (Exception $e) {
-            wp_send_json_error(['error' => sanitize_text_field($e->getMessage())]);
-        }
-    }
-
-    /**
-     * Save the administrator's selection of post types allowed for scraping.
-     */
-    public function ajax_save_post_types() {
-        $this->verify_security();
-
-        $raw_post_types = isset($_POST['allowed_post_types']) && is_array($_POST['allowed_post_types'])
-            ? array_map('sanitize_key', wp_unslash($_POST['allowed_post_types']))
-            : [];
-
-        $available = $this->scanner->get_available_post_types();
-        $sanitized_types = [];
-
-        foreach ($raw_post_types as $pt) {
-            $slug = sanitize_key($pt);
-            if (isset($available[$slug]) || $slug === 'product' || $slug === 'page' || $slug === 'post') {
-                $sanitized_types[] = $slug;
-            }
-        }
-
-        crescelo_update_option('allowed_post_types', $sanitized_types);
-        update_option('ai_assistant_allowed_post_types', $sanitized_types);
-
-        // Optional scrape settings
-        if (isset($_POST['scrape_include_meta'])) {
-            $val = (bool) rest_sanitize_boolean(wp_unslash($_POST['scrape_include_meta']));
-            crescelo_update_option('scrape_include_meta', $val);
-            update_option('ai_assistant_scrape_include_meta', $val);
-        }
-        if (isset($_POST['scrape_include_taxonomies'])) {
-            $val = (bool) rest_sanitize_boolean(wp_unslash($_POST['scrape_include_taxonomies']));
-            crescelo_update_option('scrape_include_taxonomies', $val);
-            update_option('ai_assistant_scrape_include_taxonomies', $val);
-        }
-        if (isset($_POST['scrape_include_excerpt'])) {
-            $val = (bool) rest_sanitize_boolean(wp_unslash($_POST['scrape_include_excerpt']));
-            crescelo_update_option('scrape_include_excerpt', $val);
-            update_option('ai_assistant_scrape_include_excerpt', $val);
-        }
-        if (isset($_POST['scrape_method'])) {
-            $method = sanitize_key(wp_unslash($_POST['scrape_method']));
-            $val = in_array($method, ['db', 'html'], true) ? $method : 'db';
-            crescelo_update_option('scrape_method', $val);
-            update_option('ai_assistant_scrape_method', $val);
-        }
-        if (isset($_POST['batch_size'])) {
-            $size = min(50, max(5, absint(wp_unslash($_POST['batch_size']))));
-            crescelo_update_option('batch_size', $size);
-            update_option('ai_assistant_batch_size', $size);
-        }
-
-        wp_send_json_success([
-            'saved'              => true,
-            'allowed_post_types' => $sanitized_types,
-            'message'            => esc_html__('Scraping configuration updated successfully.', 'crescelo'),
-        ]);
-    }
-
-    /**
-     * Step 1 -> 3: Register assistant in Crescelo with selected type and objective.
-     */
-    public function ajax_register_assistant() {
-        $this->verify_security();
-
-        // 1. Validate website_type against strict allowlist
-        $allowed_types = ['woocommerce', 'service_booking', 'content_docs', 'lead_generation', 'general'];
-        $raw_type      = isset($_POST['website_type']) ? sanitize_key(wp_unslash($_POST['website_type'])) : 'woocommerce';
-        $website_type  = in_array($raw_type, $allowed_types, true) ? $raw_type : 'woocommerce';
-
-        // 2. Validate objective against strict allowlist
-        $allowed_objectives = ['sales', 'booking', 'support', 'leads'];
-        $raw_objective      = isset($_POST['objective']) ? sanitize_key(wp_unslash($_POST['objective'])) : 'sales';
-        $objective          = in_array($raw_objective, $allowed_objectives, true) ? $raw_objective : 'sales';
-
-        // 3. Validate features against allowlist
-        $allowed_features = ['add_to_cart', 'live_stock', 'comparison', 'order_tracking', 'order_cancel', 'booking', 'lead_capture'];
-        $raw_features     = isset($_POST['features']) && is_array($_POST['features']) ? array_map('sanitize_key', wp_unslash($_POST['features'])) : [];
-        $features         = [];
-        foreach ($raw_features as $f) {
-            if (in_array($f, $allowed_features, true)) {
-                $features[] = $f;
-            }
-        }
-
-        // 4. Validate host_url format and protocol
-        $raw_host = isset($_POST['host_url']) ? trim(wp_unslash($_POST['host_url'])) : crescelo_get_option('host_url', CRESCELO_DEFAULT_HOST);
-        $host_url = esc_url_raw($raw_host);
-        $parsed   = wp_parse_url($host_url);
-
-        if (empty($parsed['scheme']) || !in_array($parsed['scheme'], ['http', 'https'], true)) {
-            wp_send_json_error(['error' => esc_html__('Invalid Server URL. Must use HTTP or HTTPS.', 'crescelo')]);
-        }
-
-        // 5. Sanitize API Key
-        $api_key = isset($_POST['api_key']) ? sanitize_text_field(trim(wp_unslash($_POST['api_key']))) : sanitize_text_field(crescelo_get_option('api_key', ''));
-
-        crescelo_update_option('host_url', $host_url);
-        crescelo_update_option('api_key', $api_key);
-        crescelo_update_option('website_type', $website_type);
-        crescelo_update_option('objective', $objective);
-        crescelo_update_option('features', $features);
-
-        // Keep legacy options in sync
-        update_option('ai_assistant_host_url', $host_url);
-        update_option('ai_assistant_api_key', $api_key);
-        update_option('ai_assistant_website_type', $website_type);
-        update_option('ai_assistant_objective', $objective);
-        update_option('ai_assistant_features', $features);
-
-        $client = new Crescelo_Client($host_url, $api_key);
-        $result = $client->register_site([
-            'siteUrl'     => esc_url_raw(home_url()),
-            'siteName'    => sanitize_text_field(get_bloginfo('name')),
-            'adminEmail'  => sanitize_email(get_option('admin_email')),
-            'websiteType' => $website_type,
-            'objective'   => $objective,
-            'features'    => $features,
-        ]);
-
-        if (empty($result['success'])) {
-            wp_send_json_error(['error' => sanitize_text_field($result['error'] ?? esc_html__('Connection to Crescelo backend failed.', 'crescelo'))]);
-        }
-
-        $assistant_id = sanitize_text_field($result['assistantId'] ?? '');
-        $site_secret  = sanitize_text_field($result['siteSecret'] ?? '');
-
-        crescelo_update_option('id', $assistant_id);
-        crescelo_update_option('site_secret', $site_secret);
-        update_option('ai_assistant_id', $assistant_id);
-        update_option('ai_assistant_site_secret', $site_secret);
-
-        wp_send_json_success([
-            'assistantId'   => $assistant_id,
-            'assistantName' => sanitize_text_field($result['assistantName'] ?? ''),
-            'config'        => $result['config'] ?? [],
-        ]);
-    }
-
-    /**
-     * Step 4 & Standalone Scraper: Streamlined batched ingestion with strict boundary checks.
-     * Supports ANY allowed post type (pages, posts, products, custom post types) and media documents.
-     */
-    public function ajax_sync_batch() {
-        $this->verify_security();
-
-        $raw_batch  = isset($_POST['batch_type']) ? sanitize_key(wp_unslash($_POST['batch_type'])) : 'page';
-        $batch_type = $raw_batch;
-
-        if ($batch_type === 'product' && class_exists('WooCommerce')) {
-            $batch_type = 'products';
-        } elseif ($batch_type === 'attachment' || $batch_type === 'document') {
-            $batch_type = 'documents';
-        }
-
-        // Verify that the batch type is either a recognized post type, products, or documents
-        $is_valid_type = ($batch_type === 'products' || $batch_type === 'documents' || post_type_exists($batch_type));
-        if (!$is_valid_type) {
-            wp_send_json_error(['error' => sprintf(
-                /* translators: %s: invalid post type name */
-                esc_html__('Invalid post type requested for scraping: %s', 'crescelo'),
-                esc_html($batch_type)
-            )]);
-        }
-
-        // Validate and clamp pagination to prevent memory exhaustion
-        $default_limit = (int) crescelo_get_option('batch_size', 15);
-        $offset        = isset($_POST['offset']) ? absint(wp_unslash($_POST['offset'])) : 0;
-        $limit         = min(50, max(1, absint(isset($_POST['limit']) ? wp_unslash($_POST['limit']) : $default_limit)));
-
-        // Strictly sanitize selected IDs
-        $selected_ids = [];
-        if (isset($_POST['selected_ids']) && is_array($_POST['selected_ids'])) {
-            $selected_ids = array_map('absint', array_filter(wp_unslash($_POST['selected_ids']), 'is_numeric'));
-        }
-
-        $assistant_id = sanitize_text_field(crescelo_get_option('id', ''));
-        if (empty($assistant_id)) {
-            wp_send_json_error(['error' => esc_html__('No active Assistant ID configured. Please configure an assistant first.', 'crescelo')]);
-        }
-
-        // Collect scraping options
-        $options = [
-            'include_meta'       => isset($_POST['include_meta']) ? (bool) rest_sanitize_boolean(wp_unslash($_POST['include_meta'])) : (bool) crescelo_get_option('scrape_include_meta', true),
-            'include_taxonomies' => isset($_POST['include_taxonomies']) ? (bool) rest_sanitize_boolean(wp_unslash($_POST['include_taxonomies'])) : (bool) crescelo_get_option('scrape_include_taxonomies', true),
-            'include_excerpt'    => isset($_POST['include_excerpt']) ? (bool) rest_sanitize_boolean(wp_unslash($_POST['include_excerpt'])) : (bool) crescelo_get_option('scrape_include_excerpt', true),
-            'scrape_method'      => isset($_POST['scrape_method']) ? sanitize_key(wp_unslash($_POST['scrape_method'])) : sanitize_key(crescelo_get_option('scrape_method', 'db')),
-        ];
-
-        // Fetch batch safely from WordPress DB
-        $items = $this->scanner->get_items_batch($batch_type, $offset, $limit, $selected_ids, $options);
-
-        if (empty($items)) {
-            wp_send_json_success([
-                'completed'      => true,
-                'processedCount' => 0,
-                'totalChunks'    => 0,
-                'hasMore'        => false,
-            ]);
-            return;
-        }
-
-        // Send to Crescelo Knowledge Base backend
-        $sync_res = $this->client->sync_batch($assistant_id, $batch_type, $items);
-
-        if (empty($sync_res['success'])) {
-            wp_send_json_error(['error' => sanitize_text_field($sync_res['error'] ?? esc_html__('Batch synchronization failed.', 'crescelo'))]);
-        }
-
-        $processed_count = count($items);
-        $next_offset     = $offset + $processed_count;
-        $has_more        = ($processed_count >= $limit);
-
-        wp_send_json_success([
-            'completed'      => false,
-            'processedCount' => $processed_count,
-            'totalChunks'    => absint($sync_res['totalChunks'] ?? 0),
-            'nextOffset'     => $next_offset,
-            'hasMore'        => $has_more,
-        ]);
-    }
-
-    /**
-     * Record completed website scrape metrics into WordPress options.
-     */
-    public function ajax_record_scrape_complete() {
-        $this->verify_security();
-
-        $total_items  = isset($_POST['total_items']) ? absint(wp_unslash($_POST['total_items'])) : 0;
-        $total_chunks = isset($_POST['total_chunks']) ? absint(wp_unslash($_POST['total_chunks'])) : 0;
-        $post_types   = isset($_POST['scraped_post_types']) && is_array($_POST['scraped_post_types'])
-            ? array_map('sanitize_key', wp_unslash($_POST['scraped_post_types']))
-            : [];
-
-        $now = current_time('mysql');
-        $stats = [
-            'total_items'        => $total_items,
-            'total_chunks'       => $total_chunks,
-            'last_run'           => $now,
-            'scraped_post_types' => $post_types,
-        ];
-
-        crescelo_update_option('last_scraped', $now);
-        crescelo_update_option('scrape_stats', $stats);
-        update_option('ai_assistant_last_scraped', $now);
-        update_option('ai_assistant_scrape_stats', $stats);
-
-        wp_send_json_success([
-            'recorded'    => true,
-            'lastScraped' => $now,
-            'totalItems'  => $total_items,
-            'totalChunks' => $total_chunks,
-        ]);
-    }
-
-    /**
-     * Step 5: Finalize setup and activate live widget.
-     */
-    public function ajax_finish_setup() {
-        $this->verify_security();
-
-        $enabled = isset($_POST['enabled']) ? filter_var($_POST['enabled'], FILTER_VALIDATE_BOOLEAN) : true;
-        crescelo_update_option('enabled', $enabled);
-        crescelo_update_option('wizard_completed', true);
-        update_option('ai_assistant_enabled', $enabled);
-        update_option('ai_assistant_wizard_completed', true);
-
-        $host_url     = untrailingslashit(crescelo_get_option('host_url', CRESCELO_DEFAULT_HOST));
-        $assistant_id = sanitize_text_field(crescelo_get_option('id', ''));
-
-        wp_send_json_success([
-            'enabled'     => $enabled,
-            'widgetSrc'   => esc_url_raw($host_url . '/widget.js'),
-            'assistantId' => $assistant_id,
-        ]);
-    }
-
-    /**
-     * Reset configuration to re-run the wizard.
-     */
-    public function ajax_reset_configuration() {
-        $this->verify_security();
-
-        crescelo_update_option('wizard_completed', false);
-        update_option('ai_assistant_wizard_completed', false);
-        wp_send_json_success(['reset' => true]);
-    }
-
-    /**
-     * Connect manually using an API key.
-     */
-    public function ajax_manual_connect_key() {
-        $this->verify_security();
-
-        $api_key  = isset($_POST['api_key']) ? sanitize_text_field(trim(wp_unslash($_POST['api_key']))) : '';
-        $raw_host = isset($_POST['host_url']) ? trim(wp_unslash($_POST['host_url'])) : crescelo_get_option('host_url', CRESCELO_DEFAULT_HOST);
-        $host_url = esc_url_raw($raw_host);
-
-        if (empty($api_key)) {
-            wp_send_json_error(['error' => esc_html__('Please enter a valid API Key.', 'crescelo')]);
-        }
-
-        $endpoint = untrailingslashit($host_url) . '/api/connectors/wordpress/verify-key';
-
-        $response = wp_remote_post($endpoint, [
-            'timeout'     => 20,
-            'headers'     => [
-                'Content-Type'   => 'application/json',
-                'X-Crescelo-Key' => $api_key,
-            ],
-            'body'        => wp_json_encode([
-                'apiKey'     => $api_key,
-                'siteUrl'    => esc_url_raw(home_url()),
-                'siteName'   => sanitize_text_field(get_bloginfo('name')),
-                'adminEmail' => sanitize_email(get_option('admin_email')),
-            ]),
-            'data_format' => 'body',
-        ]);
-
-        if (is_wp_error($response)) {
-            wp_send_json_error(['error' => sprintf(
-                /* translators: %s: error message */
-                esc_html__('Connection failed: %s', 'crescelo'),
-                sanitize_text_field($response->get_error_message())
-            )]);
-        }
-
-        $code = (int) wp_remote_retrieve_response_code($response);
-        $body = json_decode(wp_remote_retrieve_body($response), true);
-
-        // Fallback for direct Assistant ID connection or pending cloud route deployment
-        if ($code !== 200 || empty($body['success'])) {
-            $is_uuid_or_id = (bool) preg_match('/^[a-zA-Z0-9_\-]{8,64}$/', $api_key);
-            if ($is_uuid_or_id && ($code === 404 || is_wp_error($response) || $code === 0)) {
-                $assistant_id   = sanitize_text_field($api_key);
-                $assistant_name = sanitize_text_field(get_bloginfo('name')) . ' AI Assistant';
-                $site_secret    = sanitize_text_field($api_key);
-                $connected_now  = current_time('mysql');
-
-                crescelo_update_option('id', $assistant_id);
-                crescelo_update_option('assistant_name', $assistant_name);
-                crescelo_update_option('api_key', $api_key);
-                crescelo_update_option('site_secret', $site_secret);
-                crescelo_update_option('host_url', $host_url);
-                crescelo_update_option('connected_at', $connected_now);
-                crescelo_update_option('enabled', true);
-                crescelo_update_option('wizard_completed', true);
-
-                update_option('ai_assistant_id', $assistant_id);
-                update_option('ai_assistant_assistant_name', $assistant_name);
-                update_option('ai_assistant_api_key', $api_key);
-                update_option('ai_assistant_site_secret', $site_secret);
-
-                wp_send_json_success([
-                    'assistantId'   => $assistant_id,
-                    'assistantName' => $assistant_name,
-                    'message'       => esc_html__('Connected successfully with Assistant ID! Chatbot is now active.', 'crescelo'),
-                ]);
-            }
-
-            wp_send_json_error(['error' => sanitize_text_field($body['error'] ?? esc_html__('Invalid API Key or server response.', 'crescelo'))]);
-        }
-
-        $assistant_id   = sanitize_text_field($body['assistantId'] ?? '');
-        $assistant_name = sanitize_text_field($body['assistantName'] ?? esc_html__('AI Assistant', 'crescelo'));
-        $site_secret    = sanitize_text_field($body['siteSecret'] ?? $api_key);
-        $connected_now  = current_time('mysql');
-
-        crescelo_update_option('id', $assistant_id);
-        crescelo_update_option('assistant_name', $assistant_name);
-        crescelo_update_option('api_key', $api_key);
-        crescelo_update_option('site_secret', $site_secret);
-        crescelo_update_option('host_url', $host_url);
-        crescelo_update_option('connected_at', $connected_now);
-        crescelo_update_option('enabled', true);
-        crescelo_update_option('wizard_completed', true);
-
-        // Keep legacy options in sync
-        update_option('ai_assistant_id', $assistant_id);
-        update_option('ai_assistant_assistant_name', $assistant_name);
-        update_option('ai_assistant_api_key', $api_key);
-        update_option('ai_assistant_site_secret', $site_secret);
-        update_option('ai_assistant_host_url', $host_url);
-        update_option('ai_assistant_connected_at', $connected_now);
-        update_option('ai_assistant_enabled', true);
-        update_option('ai_assistant_wizard_completed', true);
-
-        wp_send_json_success([
-            'connected'     => true,
-            'assistantId'   => $assistant_id,
-            'assistantName' => $assistant_name,
-            'hostUrl'       => $host_url,
-            'connectedAt'   => $connected_now,
-            'message'       => esc_html__('Connected successfully via API Key!', 'crescelo'),
-        ]);
-    }
-
-    /**
-     * Test active connection health.
-     */
-    public function ajax_test_connection() {
-        $this->verify_security();
-
-        $assistant_id = sanitize_text_field(crescelo_get_option('id', ''));
-        $host_url     = esc_url_raw(crescelo_get_option('host_url', CRESCELO_DEFAULT_HOST));
-
-        if (empty($assistant_id)) {
-            wp_send_json_error(['error' => esc_html__('No assistant connected.', 'crescelo')]);
-        }
-
-        $endpoint = untrailingslashit($host_url) . '/api/widget/' . $assistant_id . '/config';
-        $res = wp_remote_get($endpoint, ['timeout' => 10]);
-
-        if (is_wp_error($res) || wp_remote_retrieve_response_code($res) !== 200) {
-            wp_send_json_error(['error' => esc_html__('Could not communicate with Crescelo assistant. Check server status.', 'crescelo')]);
-        }
-
-        wp_send_json_success([
-            'healthy'       => true,
-            'assistantId'   => $assistant_id,
-            'assistantName' => crescelo_get_option('assistant_name', esc_html__('Active Assistant', 'crescelo')),
-            'message'       => esc_html__('Connection is healthy and active!', 'crescelo'),
-        ]);
-    }
-
-    /**
-     * Disconnect the site from Crescelo.
-     */
-    public function ajax_disconnect() {
-        $this->verify_security();
-
-        crescelo_delete_option('id');
-        crescelo_delete_option('assistant_name');
-        crescelo_delete_option('api_key');
-        crescelo_delete_option('site_secret');
-        crescelo_delete_option('account_email');
-        crescelo_delete_option('connected_at');
-
-        wp_send_json_success([
-            'disconnected' => true,
-            'message'      => esc_html__('Disconnected from Crescelo.', 'crescelo'),
-        ]);
-    }
+	/**
+	 * Content extractor.
+	 *
+	 * @var Crescelo_Site_Scanner
+	 */
+	private $scanner;
+
+	/**
+	 * API client.
+	 *
+	 * @var Crescelo_Client
+	 */
+	private $client;
+
+	/**
+	 * Constructor.
+	 *
+	 * @param Crescelo_Site_Scanner $scanner Content extractor.
+	 * @param Crescelo_Client       $client  API client.
+	 */
+	public function __construct( Crescelo_Site_Scanner $scanner, Crescelo_Client $client ) {
+		$this->scanner = $scanner;
+		$this->client  = $client;
+
+		add_action( 'wp_ajax_crescelo_wizard_scan', array( $this, 'ajax_scan_site' ) );
+		add_action( 'wp_ajax_crescelo_wizard_register', array( $this, 'ajax_register_assistant' ) );
+		add_action( 'wp_ajax_crescelo_wizard_sync_batch', array( $this, 'ajax_sync_batch' ) );
+		add_action( 'wp_ajax_crescelo_wizard_finish', array( $this, 'ajax_finish_setup' ) );
+		add_action( 'wp_ajax_crescelo_wizard_reset', array( $this, 'ajax_reset_configuration' ) );
+		add_action( 'wp_ajax_crescelo_save_post_types', array( $this, 'ajax_save_post_types' ) );
+		add_action( 'wp_ajax_crescelo_record_scrape_complete', array( $this, 'ajax_record_scrape_complete' ) );
+		add_action( 'wp_ajax_crescelo_manual_connect_key', array( $this, 'ajax_manual_connect_key' ) );
+		add_action( 'wp_ajax_crescelo_test_connection', array( $this, 'ajax_test_connection' ) );
+		add_action( 'wp_ajax_crescelo_disconnect', array( $this, 'ajax_disconnect' ) );
+	}
+
+	/**
+	 * Check permissions and CSRF nonce; ends the request on failure.
+	 */
+	private function verify_security() {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error( array( 'error' => __( 'You do not have permission to do this.', 'crescelo' ) ), 403 );
+		}
+		if ( ! check_ajax_referer( 'crescelo_wizard_nonce', 'nonce', false ) ) {
+			wp_send_json_error( array( 'error' => __( 'Your session has expired. Please reload the page and try again.', 'crescelo' ) ), 403 );
+		}
+	}
+
+	/**
+	 * A boolean POST field, or the default when absent.
+	 *
+	 * @param string $key     Field name.
+	 * @param bool   $fallback Value when the field is absent.
+	 * @return bool
+	 */
+	private function post_bool( $key, $fallback ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		return isset( $_POST[ $key ] ) ? rest_sanitize_boolean( sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) ) : $fallback;
+	}
+
+	/**
+	 * A list of keys from a POST array field.
+	 *
+	 * @param string $key Field name.
+	 * @return string[]
+	 */
+	private function post_keys( $key ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		if ( ! isset( $_POST[ $key ] ) || ! is_array( $_POST[ $key ] ) ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- sanitized by array_map below.
+		$raw = wp_unslash( $_POST[ $key ] );
+		return array_values( array_filter( array_map( 'sanitize_key', array_filter( $raw, 'is_scalar' ) ) ) );
+	}
+
+	/**
+	 * Store connection credentials (current and legacy option names).
+	 *
+	 * @param array $values Map of option key (without prefix) => value.
+	 */
+	private function save_options( $values ) {
+		foreach ( $values as $key => $value ) {
+			crescelo_update_option( $key, $value );
+		}
+	}
+
+	/**
+	 * Step 2 / Diagnostic: Scan the WordPress site and database.
+	 */
+	public function ajax_scan_site() {
+		$this->verify_security();
+		wp_send_json_success( $this->scanner->scan_site_summary() );
+	}
+
+	/**
+	 * Save the administrator's selection of post types allowed for scraping.
+	 */
+	public function ajax_save_post_types() {
+		$this->verify_security();
+
+		$detectable = $this->scanner->get_detectable_post_types();
+		$selected   = array_values( array_intersect( $this->post_keys( 'allowed_post_types' ), array_keys( $detectable ) ) );
+		crescelo_update_option( 'allowed_post_types', $selected );
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		if ( isset( $_POST['excluded_taxonomies'] ) || isset( $_POST['taxonomies_present'] ) ) {
+			crescelo_update_option( 'excluded_taxonomies', $this->post_keys( 'excluded_taxonomies' ) );
+		}
+		foreach ( array( 'scrape_include_meta', 'scrape_include_taxonomies', 'scrape_include_excerpt' ) as $flag ) {
+			if ( isset( $_POST[ $flag ] ) ) {
+				crescelo_update_option( $flag, $this->post_bool( $flag, true ) );
+			}
+		}
+		if ( isset( $_POST['scrape_method'] ) ) {
+			$method = sanitize_key( wp_unslash( $_POST['scrape_method'] ) );
+			crescelo_update_option( 'scrape_method', in_array( $method, array( 'db', 'html' ), true ) ? $method : 'db' );
+		}
+		if ( isset( $_POST['batch_size'] ) ) {
+			crescelo_update_option( 'batch_size', min( 50, max( 5, absint( wp_unslash( $_POST['batch_size'] ) ) ) ) );
+		}
+		// phpcs:enable
+
+		wp_send_json_success(
+			array(
+				'saved'              => true,
+				'allowed_post_types' => $selected,
+				'message'            => __( 'Scraping configuration updated successfully.', 'crescelo' ),
+			)
+		);
+	}
+
+	/**
+	 * Step 1 -> 3: Register assistant in Crescelo with selected type and objective.
+	 */
+	public function ajax_register_assistant() {
+		$this->verify_security();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		$allowed_types = array( 'woocommerce', 'service_booking', 'content_docs', 'lead_generation', 'general' );
+		$raw_type      = isset( $_POST['website_type'] ) ? sanitize_key( wp_unslash( $_POST['website_type'] ) ) : 'general';
+		$website_type  = in_array( $raw_type, $allowed_types, true ) ? $raw_type : 'general';
+
+		$allowed_objectives = array( 'sales', 'booking', 'support', 'leads' );
+		$raw_objective      = isset( $_POST['objective'] ) ? sanitize_key( wp_unslash( $_POST['objective'] ) ) : 'support';
+		$objective          = in_array( $raw_objective, $allowed_objectives, true ) ? $raw_objective : 'support';
+
+		$allowed_features = array( 'add_to_cart', 'live_stock', 'comparison', 'order_tracking', 'order_cancel', 'booking', 'lead_capture' );
+		$features         = array_values( array_intersect( $this->post_keys( 'features' ), $allowed_features ) );
+
+		$host_url = isset( $_POST['host_url'] )
+			? Crescelo_Client::normalize_host( esc_url_raw( wp_unslash( $_POST['host_url'] ) ) )
+			: Crescelo_Client::normalize_host( crescelo_get_option( 'host_url', CRESCELO_DEFAULT_HOST ) );
+		// The key is never printed into the page, so an empty field means "keep the saved key".
+		$api_key = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
+		if ( '' === $api_key ) {
+			$api_key = sanitize_text_field( (string) crescelo_get_option( 'api_key', '' ) );
+		}
+		// phpcs:enable
+
+		$client = new Crescelo_Client( $host_url, $api_key );
+		$result = $client->register_site(
+			array(
+				'websiteType' => $website_type,
+				'objective'   => $objective,
+				'features'    => $features,
+			)
+		);
+
+		if ( empty( $result['success'] ) ) {
+			wp_send_json_error( array( 'error' => $result['error'] ) );
+		}
+
+		$assistant_id = isset( $result['assistantId'] ) ? sanitize_text_field( $result['assistantId'] ) : '';
+		if ( '' === $assistant_id ) {
+			wp_send_json_error( array( 'error' => __( 'The Crescelo server did not return an assistant ID.', 'crescelo' ) ) );
+		}
+
+		$this->save_options(
+			array(
+				'host_url'     => $host_url,
+				'api_key'      => $api_key,
+				'website_type' => $website_type,
+				'objective'    => $objective,
+				'features'     => $features,
+				'id'           => $assistant_id,
+				'site_secret'  => isset( $result['siteSecret'] ) ? sanitize_text_field( $result['siteSecret'] ) : '',
+			)
+		);
+
+		wp_send_json_success(
+			array(
+				'assistantId'   => $assistant_id,
+				'assistantName' => isset( $result['assistantName'] ) ? sanitize_text_field( $result['assistantName'] ) : '',
+			)
+		);
+	}
+
+	/**
+	 * Step 4 & standalone scraper: one batch of one content type.
+	 */
+	public function ajax_sync_batch() {
+		$this->verify_security();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		$batch_type = isset( $_POST['batch_type'] ) ? sanitize_key( wp_unslash( $_POST['batch_type'] ) ) : 'page';
+
+		if ( 'product' === $batch_type && class_exists( 'WooCommerce' ) ) {
+			$batch_type = 'products';
+		} elseif ( 'attachment' === $batch_type || 'document' === $batch_type ) {
+			$batch_type = 'documents';
+		}
+
+		$is_valid = 'documents' === $batch_type
+			|| ( 'products' === $batch_type && class_exists( 'WooCommerce' ) )
+			|| $this->scanner->is_scrapable_post_type( $batch_type );
+		if ( ! $is_valid ) {
+			wp_send_json_error(
+				array(
+					'error' => sprintf(
+						/* translators: %s: post type name */
+						__( 'This content type cannot be scraped: %s', 'crescelo' ),
+						$batch_type
+					),
+				)
+			);
+		}
+
+		$default_limit = (int) crescelo_get_option( 'batch_size', 15 );
+		$offset        = isset( $_POST['offset'] ) ? absint( wp_unslash( $_POST['offset'] ) ) : 0;
+		$limit         = min( 50, max( 1, isset( $_POST['limit'] ) ? absint( wp_unslash( $_POST['limit'] ) ) : $default_limit ) );
+
+		$selected_ids = array();
+		if ( isset( $_POST['selected_ids'] ) && is_array( $_POST['selected_ids'] ) ) {
+			$selected_ids = array_filter( array_map( 'absint', wp_unslash( $_POST['selected_ids'] ) ) );
+		}
+
+		$method  = isset( $_POST['scrape_method'] ) ? sanitize_key( wp_unslash( $_POST['scrape_method'] ) ) : sanitize_key( crescelo_get_option( 'scrape_method', 'db' ) );
+		$options = array(
+			'include_meta'       => $this->post_bool( 'include_meta', (bool) crescelo_get_option( 'scrape_include_meta', true ) ),
+			'include_taxonomies' => $this->post_bool( 'include_taxonomies', (bool) crescelo_get_option( 'scrape_include_taxonomies', true ) ),
+			'include_excerpt'    => $this->post_bool( 'include_excerpt', (bool) crescelo_get_option( 'scrape_include_excerpt', true ) ),
+			'scrape_method'      => in_array( $method, array( 'db', 'html' ), true ) ? $method : 'db',
+		);
+		// phpcs:enable
+
+		$assistant_id = sanitize_text_field( (string) crescelo_get_option( 'id', '' ) );
+		if ( '' === $assistant_id ) {
+			wp_send_json_error( array( 'error' => __( 'No assistant is connected yet. Connect an assistant first.', 'crescelo' ) ) );
+		}
+		if ( '' === (string) crescelo_get_option( 'api_key', '' ) && '' === (string) crescelo_get_option( 'site_secret', '' ) ) {
+			wp_send_json_error( array( 'error' => __( 'This site is connected with an Assistant ID only, which can show the chat widget but cannot sync content. Reconnect with "Log In & Connect" or a connector key to sync content.', 'crescelo' ) ) );
+		}
+
+		$items     = $this->scanner->get_items_batch( $batch_type, $offset, $limit, $selected_ids, $options );
+		$raw_count = $this->scanner->get_last_raw_count();
+		$has_more  = empty( $selected_ids ) && $raw_count >= $limit;
+
+		$total_chunks = 0;
+		if ( ! empty( $items ) ) {
+			$sync_res = $this->client->sync_batch( $assistant_id, $batch_type, $items );
+			if ( empty( $sync_res['success'] ) ) {
+				wp_send_json_error(
+					array(
+						'error'     => $sync_res['error'],
+						'retryable' => in_array( (int) $sync_res['code'], array( 0, 429, 500, 502, 503, 504 ), true ),
+					)
+				);
+			}
+			$total_chunks = isset( $sync_res['totalChunks'] ) ? absint( $sync_res['totalChunks'] ) : 0;
+		}
+
+		wp_send_json_success(
+			array(
+				'completed'      => ! $has_more,
+				'processedCount' => count( $items ),
+				'totalChunks'    => $total_chunks,
+				'nextOffset'     => $offset + $raw_count,
+				'hasMore'        => $has_more,
+			)
+		);
+	}
+
+	/**
+	 * Record completed website scrape metrics into WordPress options.
+	 */
+	public function ajax_record_scrape_complete() {
+		$this->verify_security();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		$total_items  = isset( $_POST['total_items'] ) ? absint( wp_unslash( $_POST['total_items'] ) ) : 0;
+		$total_chunks = isset( $_POST['total_chunks'] ) ? absint( wp_unslash( $_POST['total_chunks'] ) ) : 0;
+		// phpcs:enable
+
+		$now   = current_time( 'mysql' );
+		$stats = array(
+			'total_items'        => $total_items,
+			'total_chunks'       => $total_chunks,
+			'last_run'           => $now,
+			'scraped_post_types' => $this->post_keys( 'scraped_post_types' ),
+		);
+
+		crescelo_update_option( 'last_scraped', $now );
+		crescelo_update_option( 'scrape_stats', $stats );
+
+		wp_send_json_success(
+			array(
+				'recorded'    => true,
+				'lastScraped' => $now,
+				'totalItems'  => $total_items,
+				'totalChunks' => $total_chunks,
+			)
+		);
+	}
+
+	/**
+	 * Step 5: Finalize setup and activate live widget.
+	 */
+	public function ajax_finish_setup() {
+		$this->verify_security();
+
+		$enabled = $this->post_bool( 'enabled', true );
+		crescelo_update_option( 'enabled', $enabled );
+		crescelo_update_option( 'wizard_completed', true );
+
+		wp_send_json_success(
+			array(
+				'enabled'     => $enabled,
+				'widgetSrc'   => Crescelo_Client::normalize_host( crescelo_get_option( 'host_url', CRESCELO_DEFAULT_HOST ) ) . '/widget.js',
+				'assistantId' => sanitize_text_field( (string) crescelo_get_option( 'id', '' ) ),
+			)
+		);
+	}
+
+	/**
+	 * Reset configuration to re-run the wizard.
+	 */
+	public function ajax_reset_configuration() {
+		$this->verify_security();
+		crescelo_update_option( 'wizard_completed', false );
+		wp_send_json_success( array( 'reset' => true ) );
+	}
+
+	/**
+	 * Connect manually using a connector key (or, widget only, an assistant ID).
+	 */
+	public function ajax_manual_connect_key() {
+		$this->verify_security();
+
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- verify_security() ran first.
+		$api_key  = isset( $_POST['api_key'] ) ? sanitize_text_field( wp_unslash( $_POST['api_key'] ) ) : '';
+		$host_url = isset( $_POST['host_url'] )
+			? Crescelo_Client::normalize_host( esc_url_raw( wp_unslash( $_POST['host_url'] ) ) )
+			: Crescelo_Client::normalize_host( crescelo_get_option( 'host_url', CRESCELO_DEFAULT_HOST ) );
+		// phpcs:enable
+
+		if ( '' === $api_key ) {
+			wp_send_json_error( array( 'error' => __( 'Please enter a connector key or Assistant ID.', 'crescelo' ) ) );
+		}
+
+		$client = new Crescelo_Client( $host_url, $api_key );
+		$now    = current_time( 'mysql' );
+		$body   = $client->verify_key( $api_key );
+
+		if ( ! empty( $body['success'] ) && ! empty( $body['assistantId'] ) ) {
+			$assistant_id   = sanitize_text_field( $body['assistantId'] );
+			$assistant_name = ! empty( $body['assistantName'] ) ? sanitize_text_field( $body['assistantName'] ) : __( 'AI Assistant', 'crescelo' );
+
+			$this->save_options(
+				array(
+					'id'               => $assistant_id,
+					'assistant_name'   => $assistant_name,
+					'api_key'          => $api_key,
+					'site_secret'      => ! empty( $body['siteSecret'] ) ? sanitize_text_field( $body['siteSecret'] ) : $api_key,
+					'host_url'         => $host_url,
+					'connected_at'     => $now,
+					'enabled'          => true,
+					'wizard_completed' => true,
+				)
+			);
+
+			wp_send_json_success(
+				array(
+					'connected'     => true,
+					'assistantId'   => $assistant_id,
+					'assistantName' => $assistant_name,
+					'hostUrl'       => $host_url,
+					'connectedAt'   => $now,
+					'message'       => __( 'Connected successfully via connector key!', 'crescelo' ),
+				)
+			);
+		}
+
+		// Not a valid key. A plain Assistant ID can still show the widget, but
+		// gets no secret: the order/stock endpoints and content sync stay locked.
+		$looks_like_key = 0 === strpos( $api_key, 'cres_' );
+		if ( ! $looks_like_key && in_array( (int) $body['code'], array( 401, 404 ), true ) && $client->assistant_exists( $api_key ) ) {
+			$assistant_name = sprintf(
+				/* translators: %s: site name */
+				__( '%s AI Assistant', 'crescelo' ),
+				get_bloginfo( 'name' )
+			);
+			$this->save_options(
+				array(
+					'id'               => $api_key,
+					'assistant_name'   => $assistant_name,
+					'api_key'          => '',
+					'site_secret'      => '',
+					'host_url'         => $host_url,
+					'connected_at'     => $now,
+					'enabled'          => true,
+					'wizard_completed' => true,
+				)
+			);
+			wp_send_json_success(
+				array(
+					'assistantId'   => $api_key,
+					'assistantName' => $assistant_name,
+					'widgetOnly'    => true,
+					'message'       => __( 'Chat widget connected with your Assistant ID. To sync content or enable order and stock features, connect with a connector key.', 'crescelo' ),
+				)
+			);
+		}
+
+		wp_send_json_error( array( 'error' => $body['error'] ) );
+	}
+
+	/**
+	 * Test active connection health.
+	 */
+	public function ajax_test_connection() {
+		$this->verify_security();
+
+		$assistant_id = sanitize_text_field( (string) crescelo_get_option( 'id', '' ) );
+		if ( '' === $assistant_id ) {
+			wp_send_json_error( array( 'error' => __( 'No assistant connected.', 'crescelo' ) ) );
+		}
+
+		if ( ! $this->client->assistant_exists( $assistant_id ) ) {
+			wp_send_json_error( array( 'error' => __( 'Could not reach your Crescelo assistant. Check that the server is online and the Assistant ID is correct.', 'crescelo' ) ) );
+		}
+
+		wp_send_json_success(
+			array(
+				'healthy'       => true,
+				'assistantId'   => $assistant_id,
+				'assistantName' => (string) crescelo_get_option( 'assistant_name', __( 'Active Assistant', 'crescelo' ) ),
+				'message'       => __( 'Connection is healthy and active!', 'crescelo' ),
+			)
+		);
+	}
+
+	/**
+	 * Disconnect the site from Crescelo.
+	 */
+	public function ajax_disconnect() {
+		$this->verify_security();
+		crescelo_forget_connection();
+		wp_send_json_success(
+			array(
+				'disconnected' => true,
+				'message'      => __( 'Disconnected from Crescelo.', 'crescelo' ),
+			)
+		);
+	}
 }

@@ -251,6 +251,7 @@
                             '<span class="pt-card-icon">' + icon + '</span>' +
                             '<span class="pt-card-title">' + escapeHtml(pt.label) + '</span>' +
                             '<span class="pt-count-badge">' + count.toLocaleString() + ' items</span>' +
+                            (pt.is_private ? '<span class="pt-count-badge" title="Not public on your site: only select it if its content is safe to show in chat.">Not public</span>' : '') +
                         '</label>' +
                         '<div class="pt-card-right">';
 
@@ -261,6 +262,14 @@
                 }
 
                 headerHtml += '</div></div>';
+
+                if (pt.taxonomies && pt.taxonomies.length > 0) {
+                    headerHtml += '<div class="pt-taxonomies" style="margin:6px 0 0 30px;">' +
+                        pt.taxonomies.map(function (t) {
+                            return '<span class="badge-tax" title="' + escapeHtml(t.slug) + '">' + escapeHtml(t.label) + '</span>';
+                        }).join(' ') +
+                    '</div>';
+                }
 
                 var drawerHtml = '<div class="pt-samples-drawer" id="' + drawerId + '" style="display:none;">';
 
@@ -592,6 +601,7 @@
             }
 
             var currentQueueIdx = 0;
+            var failedBatches = 0;
             var totalItemsSynced = 0;
             var totalChunksSynced = 0;
 
@@ -604,7 +614,10 @@
             function processNextQueueItem() {
                 if (currentQueueIdx >= queue.length) {
                     // All finished!
-                    updateProgress('sync-progress-fill', 'sync-percent-label', 'sync-status-label', 100, 'Training complete!');
+                    if (failedBatches > 0) {
+                        appendLog('sync-terminal-log', '[WARN] Some content could not be synced (' + failedBatches + ' failed batch(es)). You can re-run the scraper from the dashboard later.', 'warn');
+                    }
+                    updateProgress('sync-progress-fill', 'sync-percent-label', 'sync-status-label', 100, failedBatches > 0 ? 'Finished with errors.' : 'Training complete!');
                     appendLog('sync-terminal-log', '[DONE] Whole website scraped! Indexed ' + totalItemsSynced.toLocaleString() + ' items and generated ' + totalChunksSynced.toLocaleString() + ' Knowledge Base chunks.', 'success');
                     
                     // Record scrape complete
@@ -630,6 +643,7 @@
 
                 var qItem = queue[currentQueueIdx];
                 var offset = 0;
+                var attempts = 0;
 
                 function sendBatch() {
                     appendLog('sync-terminal-log', '[SYNC] Scraping ' + qItem.type + ' (batch from offset ' + offset + ')...', 'info');
@@ -645,8 +659,16 @@
                     .then(function (r) { return r.json(); })
                     .then(function (resp) {
                         if (!resp.success) {
-                            appendLog('sync-terminal-log', '[WARN] Batch notice: ' + (resp.data?.error || 'Retrying...'), 'warn');
+                            if (resp.data?.retryable && attempts < 2) {
+                                attempts++;
+                                appendLog('sync-terminal-log', '[WARN] ' + (resp.data?.error || 'Batch failed') + ' Retrying in 5 seconds...', 'warn');
+                                setTimeout(sendBatch, 5000);
+                                return;
+                            }
+                            failedBatches++;
+                            appendLog('sync-terminal-log', '[ERROR] Skipped the rest of ' + qItem.type + ': ' + (resp.data?.error || 'Batch failed'), 'error');
                         } else {
+                            attempts = 0;
                             var processed = resp.data.processedCount || 0;
                             var chunks = resp.data.totalChunks || 0;
                             totalItemsSynced += processed;
@@ -672,7 +694,8 @@
                         processNextQueueItem();
                     })
                     .catch(function (e) {
-                        appendLog('sync-terminal-log', '[WARN] Communication error: ' + e.message, 'warn');
+                        failedBatches++;
+                        appendLog('sync-terminal-log', '[ERROR] Communication error: ' + e.message, 'error');
                         currentQueueIdx++;
                         processNextQueueItem();
                     });
@@ -936,7 +959,7 @@
                     return;
                 }
 
-                var currentAstId = data.currentAssistantId || document.getElementById('ai_assistant_id')?.value;
+                var currentAstId = data.currentAssistantId || document.getElementById('crescelo_id')?.value;
                 if (!currentAstId) {
                     alert('No active Assistant ID found. Please configure an assistant or complete the setup wizard first.');
                     return;
@@ -955,8 +978,12 @@
                 saveFd.append('scrape_include_meta', document.getElementById('opt-scrape-include-meta')?.checked ? '1' : '0');
                 saveFd.append('scrape_include_taxonomies', document.getElementById('opt-scrape-include-tax')?.checked ? '1' : '0');
                 saveFd.append('scrape_include_excerpt', document.getElementById('opt-scrape-include-excerpt')?.checked ? '1' : '0');
-                saveFd.append('scrape_method', document.getElementById('ai_assistant_scrape_method')?.value || 'db');
-                saveFd.append('batch_size', document.getElementById('ai_assistant_batch_size')?.value || '15');
+                saveFd.append('scrape_method', document.getElementById('crescelo_scrape_method')?.value || 'db');
+                saveFd.append('batch_size', document.getElementById('crescelo_batch_size')?.value || '15');
+                saveFd.append('taxonomies_present', '1');
+                document.querySelectorAll('.tax-checkbox').forEach(function (cb) {
+                    if (!cb.checked) saveFd.append('excluded_taxonomies[]', cb.value);
+                });
 
                 appendLog('standalone-terminal-log', '[INIT] Saved post type scraping configuration: ' + checkedTypes.join(', '), 'info');
                 updateProgress('standalone-progress-fill', 'standalone-percent-label', 'standalone-status-label', 5, 'Starting website scraper...');
@@ -981,8 +1008,9 @@
         }
 
         function runStandaloneScraper(postTypes) {
-            var batchLimit = parseInt(document.getElementById('ai_assistant_batch_size')?.value, 10) || data.batchSize || 15;
+            var batchLimit = parseInt(document.getElementById('crescelo_batch_size')?.value, 10) || data.batchSize || 15;
             var currentTypeIdx = 0;
+            var failedBatches = 0;
             var totalItemsScraped = 0;
             var totalChunksCreated = 0;
 
@@ -1001,7 +1029,10 @@
 
                 if (currentTypeIdx >= postTypes.length) {
                     // Completed whole website scrape!
-                    updateProgress('standalone-progress-fill', 'standalone-percent-label', 'standalone-status-label', 100, 'Website scrape completed!');
+                    if (failedBatches > 0) {
+                        appendLog('standalone-terminal-log', '[WARN] ' + failedBatches + ' batch(es) failed; that content was not synced. Try again later.', 'warn');
+                    }
+                    updateProgress('standalone-progress-fill', 'standalone-percent-label', 'standalone-status-label', 100, failedBatches > 0 ? 'Finished with errors.' : 'Website scrape completed!');
                     appendLog('standalone-terminal-log', '[DONE] Whole website scraped! Indexed ' + totalItemsScraped.toLocaleString() + ' items and created ' + totalChunksCreated.toLocaleString() + ' knowledge chunks.', 'success');
                     
                     recordScrapeComplete(totalItemsScraped, totalChunksCreated, postTypes);
@@ -1012,6 +1043,7 @@
 
                 var currentType = postTypes[currentTypeIdx];
                 var offset = 0;
+                var attempts = 0;
 
                 function sendScrapeBatch() {
                     if (activeScraperAborted) {
@@ -1031,7 +1063,7 @@
                     batchFd.append('include_meta', document.getElementById('opt-scrape-include-meta')?.checked ? '1' : '0');
                     batchFd.append('include_taxonomies', document.getElementById('opt-scrape-include-tax')?.checked ? '1' : '0');
                     batchFd.append('include_excerpt', document.getElementById('opt-scrape-include-excerpt')?.checked ? '1' : '0');
-                    batchFd.append('scrape_method', document.getElementById('ai_assistant_scrape_method')?.value || 'db');
+                    batchFd.append('scrape_method', document.getElementById('crescelo_scrape_method')?.value || 'db');
 
                     fetch(data.ajaxUrl, { method: 'POST', body: batchFd })
                     .then(function (res) { return res.json(); })
@@ -1039,8 +1071,16 @@
                         if (activeScraperAborted) return;
 
                         if (!resp.success) {
-                            appendLog('standalone-terminal-log', '[WARN] ' + (resp.data?.error || 'Batch warning'), 'warn');
+                            if (resp.data?.retryable && attempts < 2) {
+                                attempts++;
+                                appendLog('standalone-terminal-log', '[WARN] ' + (resp.data?.error || 'Batch failed') + ' Retrying in 5 seconds...', 'warn');
+                                setTimeout(sendScrapeBatch, 5000);
+                                return;
+                            }
+                            failedBatches++;
+                            appendLog('standalone-terminal-log', '[ERROR] Skipped the rest of ' + currentType + ': ' + (resp.data?.error || 'Batch failed'), 'error');
                         } else {
+                            attempts = 0;
                             var processed = resp.data.processedCount || 0;
                             var chunks = resp.data.totalChunks || 0;
                             totalItemsScraped += processed;
@@ -1064,6 +1104,7 @@
                         processNextType();
                     })
                     .catch(function (err) {
+                        failedBatches++;
                         appendLog('standalone-terminal-log', '[ERROR] Batch request failed: ' + err.message, 'error');
                         currentTypeIdx++;
                         processNextType();
@@ -1240,6 +1281,16 @@
                         testStatusEl.className = 'test-status-msg error';
                     }
                 });
+            });
+        }
+
+        var disconnectLink = document.getElementById('btn-disconnect-link');
+        if (disconnectLink) {
+            disconnectLink.addEventListener('click', function (e) {
+                var msg = this.getAttribute('data-confirm');
+                if (msg && !window.confirm(msg)) {
+                    e.preventDefault();
+                }
             });
         }
 

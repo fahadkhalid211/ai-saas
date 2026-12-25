@@ -39,7 +39,7 @@ export async function reembedStaleChunks(options: { limit?: number; budgetMs?: n
   while (done < limit && Date.now() - started < budgetMs) {
     const batch = await Database.getStaleEmbeddingChunks(Math.min(40, limit - done));
     if (batch.length === 0) break;
-    const vectors = await generateEmbeddingsBatch(batch.map((c) => c.content), 4, 'passage');
+    const vectors = await generateEmbeddingsBatch(batch.map((c) => c.content), 'passage');
     await Database.updateChunks(batch.map((c, i) => ({ ...c, embedding: vectors[i], metadata: { ...c.metadata, embModel: profile.id } })));
     done += batch.length;
   }

@@ -15,8 +15,33 @@ import { logged } from '@/lib/logging/route';
 import { ACCOUNT_DISABLED_ERROR, ACCOUNT_DISABLED_MESSAGE } from '@/lib/security/account-status';
 import { getAuthContext } from '@/lib/security/auth';
 import { Database } from '@/lib/db';
+import { RETURN_PATH_COOKIE, safeReturnPath } from '@/lib/security/return-path';
 
 export const dynamic = 'force-dynamic';
+
+const SECURE = process.env.NODE_ENV === 'production' ? '; Secure' : '';
+
+/** Remembers a safe page to return to after Google sign-in (see lib/security/return-path.ts). */
+function returnPathCookie(path: string | null): string {
+  return path
+    ? `${RETURN_PATH_COOKIE}=${encodeURIComponent(path)}; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=600${SECURE}`
+    : `${RETURN_PATH_COOKIE}=; Path=/api/auth/oauth; HttpOnly; SameSite=Lax; Max-Age=0${SECURE}`;
+}
+
+function readReturnPath(req: Request): string | null {
+  const header = req.headers.get('cookie') || '';
+  for (const part of header.split(';')) {
+    const [name, ...rest] = part.trim().split('=');
+    if (name === RETURN_PATH_COOKIE) {
+      try {
+        return safeReturnPath(decodeURIComponent(rest.join('=')));
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
 
 function loginRedirect(origin: string, message: string, clearCookie = false, isMobile = false): NextResponse {
   if (isMobile) {
@@ -79,6 +104,9 @@ async function GETHandler(req: Request, { params }: { params: Promise<{ provider
     if (!authUrl) return loginRedirect(origin, 'Google sign-in is not available right now.', false, isMobileQuery);
     const res = NextResponse.redirect(authUrl);
     res.headers.append('Set-Cookie', newAttempt.cookie);
+    // e.g. the WordPress connect page passes next=/connect/wordpress?... so sign-in lands back on it.
+    const next = isMobileQuery || actionQuery === 'connect' ? null : safeReturnPath(url.searchParams.get('next'));
+    res.headers.append('Set-Cookie', returnPathCookie(next));
     return res;
   }
 
@@ -127,9 +155,11 @@ async function GETHandler(req: Request, { params }: { params: Promise<{ provider
         res.headers.append('Set-Cookie', clearOAuthCookie());
         return res;
       }
-      const res = NextResponse.redirect(`${origin}/login?twofactor=1`);
+      const next = readReturnPath(req);
+      const res = NextResponse.redirect(`${origin}/login?twofactor=1${next ? `&next=${encodeURIComponent(next)}` : ''}`);
       res.headers.append('Set-Cookie', authResult.cookieHeader);
       res.headers.append('Set-Cookie', clearOAuthCookie());
+      res.headers.append('Set-Cookie', returnPathCookie(null));
       return res;
     }
 
@@ -141,10 +171,14 @@ async function GETHandler(req: Request, { params }: { params: Promise<{ provider
       return res;
     }
 
-    const destination = isConnect ? `${origin}/dashboard?tab=profile&connected=google` : `${origin}/dashboard`;
+    const next = readReturnPath(req);
+    const destination = isConnect
+      ? `${origin}/dashboard?tab=profile&connected=google`
+      : `${origin}${next || '/dashboard'}`;
     const res = NextResponse.redirect(destination);
     res.headers.append('Set-Cookie', authResult.cookieHeader);
     res.headers.append('Set-Cookie', clearOAuthCookie());
+    res.headers.append('Set-Cookie', returnPathCookie(null));
     return res;
   } catch (err: any) {
     if (err?.message === ACCOUNT_DISABLED_ERROR) return loginRedirect(origin, ACCOUNT_DISABLED_MESSAGE, true, isMobile);

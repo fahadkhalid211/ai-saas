@@ -7,6 +7,7 @@ import '../brand.css';
 import { AdminLoginScreen } from '@/components/crm/AdminLoginScreen';
 import { RegistrationEmailNotice } from '@/components/crm/RegistrationEmailNotice';
 import { useRecaptcha } from '@/components/security/GoogleRecaptcha';
+import { safeReturnPath } from '@/lib/security/return-path';
 import { readSelectedPlan, rememberSelectedPlan, trackEvent } from '@/lib/analytics/track';
 import { BILLING_PLANS } from '@/lib/billing/plans';
 import { captureReferralFromUrl, getStoredReferralCode } from '@/lib/analytics/referral-client';
@@ -162,7 +163,13 @@ export default function LoginPage() {
       });
       const data = await res.json();
       if (res.ok && data.success) {
-        router.replace('/dashboard');
+        // Back to the page that started Google sign-in (e.g. the WordPress connect page), if any.
+        const next = safeReturnPath(new URLSearchParams(window.location.search).get('next'));
+        if (next) {
+          window.location.href = next;
+        } else {
+          router.replace('/dashboard');
+        }
         return;
       }
       if (data.expired) setGoogleTwoFactor(false);

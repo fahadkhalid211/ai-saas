@@ -78,3 +78,6 @@ scripts/generate-linkedin-covers.mjs
 
 # search models copied here before the build (scripts/fetch-models.mjs)
 /models/
+
+# Plugin archives must not be served by the website (everything in public/ is downloadable)
+/public/**/*.zip
